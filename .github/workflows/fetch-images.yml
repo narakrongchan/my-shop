@@ -1,0 +1,32 @@
+name: Fetch product images
+on:
+  push:
+    paths: ['images/fetch-list.txt']
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download images
+        run: |
+          UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+          : > images/fetch-result.txt
+          while read -r path url; do
+            [ -z "$path" ] && continue
+            origin=$(echo "$url" | cut -d/ -f1-3)
+            if curl -fsSL -m 60 -A "$UA" -e "$origin/" -o "$path" "$url" && file "$path" | grep -qiE 'image|JPEG|PNG|WebP'; then
+              echo "OK $path $(stat -c%s "$path")" >> images/fetch-result.txt
+            else
+              rm -f "$path"; echo "FAIL $path $url" >> images/fetch-result.txt
+            fi
+          done < images/fetch-list.txt
+          cat images/fetch-result.txt
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add images
+          git commit -m "Download product images" || exit 0
+          git push
