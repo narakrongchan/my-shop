@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>NP-Shop Admin</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#f4f5f7;color:#1c1e21}
+header{background:#c62828;color:#fff;padding:14px 16px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:5}
+header h1{margin:0;font-size:18px}
+header button{background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:8px;padding:6px 12px;font:inherit}
+main{max-width:760px;margin:0 auto;padding:14px}
+.card{background:#fff;border-radius:12px;padding:16px;box-shadow:0 1px 3px rgba(0,0,0,.08);margin-bottom:14px}
+input[type=password],input[type=search],select{width:100%;padding:11px 12px;border:1px solid #ccd;border-radius:10px;font:inherit;background:#fff}
+.btn{display:inline-block;border:0;border-radius:10px;padding:11px 16px;font:inherit;font-weight:600;cursor:pointer;background:#c62828;color:#fff}
+.btn.gray{background:#e9eaee;color:#1c1e21}
+.btn:disabled{opacity:.5}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.err{color:#c62828;margin-top:8px}
+.ok{color:#2e7d32;margin-top:8px}
+.list{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+.item{display:flex;gap:10px;align-items:center;padding:8px;border-radius:10px;background:#fff;border:1px solid #e3e5ea;cursor:pointer;text-align:left;font:inherit;width:100%}
+.item:hover{border-color:#c62828}
+.thumb{width:52px;height:52px;border-radius:8px;object-fit:contain;background:#f0f1f4;flex:none;display:flex;align-items:center;justify-content:center;font-size:11px;color:#888}
+.item .meta{font-size:12px;color:#667}
+.nophoto{color:#c62828;font-weight:600}
+.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin:12px 0}
+.ph{border:1px solid #e3e5ea;border-radius:10px;padding:6px;background:#fafbfc}
+.ph img{width:100%;height:120px;object-fit:contain;background:#fff;border-radius:6px}
+.ph .row{justify-content:space-between;margin-top:4px}
+.ph button{border:0;background:none;color:#c62828;font:inherit;font-size:12px;cursor:pointer;padding:4px}
+.ph .main{font-size:11px;color:#2e7d32;font-weight:600}
+.drop{border:2px dashed #ccd;border-radius:12px;padding:18px;text-align:center;color:#667}
+label.radio{display:flex;gap:6px;align-items:center}
+.muted{color:#667;font-size:13px}
+</style>
+</head>
+<body>
+<header><h1>NP-Shop Admin</h1><button id="logout" hidden>Log out</button></header>
+<main>
+  <section class="card" id="login">
+    <h2 style="margin-top:0">Sign in</h2>
+    <p class="muted">For NP-Shop staff only.</p>
+    <form id="loginForm"><input type="password" id="pw" placeholder="Admin password" autocomplete="current-password" required>
+    <div style="margin-top:10px"><button class="btn" type="submit">Sign in</button></div></form>
+    <div class="err" id="loginErr"></div>
+  </section>
+
+  <section id="app" hidden>
+    <div class="card" id="pick">
+      <div class="row"><input type="search" id="q" placeholder="Search product name…" style="flex:1">
+      <select id="filter" style="width:auto"><option value="all">All products</option><option value="none">No photo yet</option></select></div>
+      <div class="list" id="list"></div>
+    </div>
+
+    <div class="card" id="edit" hidden>
+      <button class="btn gray" id="back" type="button">‹ Back to products</button>
+      <h2 id="pName" style="margin:12px 0 2px"></h2>
+      <div class="muted" id="pMeta"></div>
+      <div class="photos" id="photos"></div>
+      <div class="drop">
+        <p style="margin:0 0 10px">Add photos from your phone or computer</p>
+        <input type="file" id="file" accept="image/*" multiple>
+        <div class="row" style="justify-content:center;margin-top:10px">
+          <label class="radio"><input type="radio" name="mode" value="add" checked> Add to existing photos</label>
+          <label class="radio"><input type="radio" name="mode" value="replace"> Replace all photos</label>
+        </div>
+        <div style="margin-top:10px"><button class="btn" id="upload" type="button" disabled>Upload</button></div>
+      </div>
+      <div id="msg"></div>
+      <p class="muted">New photos appear in the shop about 1–2 minutes after uploading.</p>
+    </div>
+  </section>
+</main>
+<script>
+const API = "https://np-shop-admin.narakrongchan1717.workers.dev";
+const $ = id => document.getElementById(id);
+let pw = sessionStorage.getItem("npAdminPw") || "", products = [], current = null;
+const localPreview = {};
+
+const srcOf = s => localPreview[s] || (/^https?:/.test(s) ? s : "/" + s.replace(/^\//, ""));
+async function api(path, body){
+  const r = await fetch(API + path, { method: body ? "POST" : "GET", headers: { "Authorization": "Bearer " + pw, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({ error: "Server error " + r.status }));
+  if (r.status === 401) { logout(); throw new Error("Wrong password"); }
+  if (!r.ok) throw new Error(j.error || ("Error " + r.status));
+  return j;
+}
+function logout(){ pw = ""; sessionStorage.removeItem("npAdminPw"); $("app").hidden = true; $("logout").hidden = true; $("login").hidden = false; }
+$("logout").onclick = logout;
+
+$("loginForm").onsubmit = async e => {
+  e.preventDefault(); $("loginErr").textContent = "";
+  pw = $("pw").value;
+  try { await load(); sessionStorage.setItem("npAdminPw", pw); }
+  catch (err) { $("loginErr").textContent = err.message; }
+};
+
+async function load(){
+  const j = await api("/products");
+  products = j.products;
+  $("login").hidden = true; $("app").hidden = false; $("logout").hidden = false;
+  renderList();
+}
+
+function thumb(p){
+  const t = document.createElement(p.images.length ? "img" : "div");
+  t.className = "thumb";
+  if (p.images.length) { t.src = srcOf(p.images[0]); t.alt = ""; t.onerror = () => { t.removeAttribute("src"); }; }
+  else t.textContent = "No photo";
+  return t;
+}
+
+function renderList(){
+  const q = $("q").value.trim().toLowerCase(), f = $("filter").value;
+  const list = $("list"); list.innerHTML = "";
+  products.filter(p => (!q || (p.name + " " + p.brand).toLowerCase().includes(q)) && (f === "all" || !p.images.length))
+    .forEach(p => {
+      const b = document.createElement("button"); b.className = "item"; b.type = "button";
+      b.appendChild(thumb(p));
+      const d = document.createElement("div");
+      const n = document.createElement("div"); n.textContent = p.name; n.style.fontWeight = "600";
+      const m = document.createElement("div"); m.className = "meta";
+      m.textContent = p.brand + " · " + p.category + " · ";
+      const c = document.createElement("span"); c.textContent = p.images.length ? p.images.length + " photo(s)" : "no photo"; if (!p.images.length) c.className = "nophoto";
+      m.appendChild(c); d.append(n, m); b.appendChild(d);
+      b.onclick = () => openProduct(p.id);
+      list.appendChild(b);
+    });
+  if (!list.children.length) list.innerHTML = '<p class="muted">No products found.</p>';
+}
+$("q").oninput = renderList; $("filter").onchange = renderList;
+
+function openProduct(id){
+  current = products.find(p => p.id === id);
+  $("pick").hidden = true; $("edit").hidden = false;
+  $("pName").textContent = current.name;
+  $("pMeta").textContent = current.brand + " · " + current.category;
+  $("file").value = ""; $("upload").disabled = true; $("msg").textContent = "";
+  renderPhotos(); window.scrollTo(0, 0);
+}
+$("back").onclick = () => { $("edit").hidden = true; $("pick").hidden = false; renderList(); };
+
+function renderPhotos(){
+  const box = $("photos"); box.innerHTML = "";
+  if (!current.images.length) { box.innerHTML = '<p class="muted">This product has no photos yet.</p>'; return; }
+  current.images.forEach((s, i) => {
+    const d = document.createElement("div"); d.className = "ph";
+    const img = document.createElement("img"); img.src = srcOf(s); img.alt = "";
+    const r = document.createElement("div"); r.className = "row";
+    if (i === 0) { const m = document.createElement("span"); m.className = "main"; m.textContent = "★ Main photo"; r.appendChild(m); }
+    else { const mk = document.createElement("button"); mk.textContent = "Make main"; mk.onclick = () => change("/photo/first", s, "Main photo changed."); r.appendChild(mk); }
+    const rm = document.createElement("button"); rm.textContent = "Remove";
+    rm.onclick = () => { if (confirm("Remove this photo from the shop?")) change("/photo/remove", s, "Photo removed."); };
+    r.appendChild(rm); d.append(img, r); box.appendChild(d);
+  });
+}
+
+async function change(path, src, okText){
+  setMsg("Saving…");
+  try { const j = await api(path, { id: current.id, src }); current.images = j.images; renderPhotos(); setMsg(okText, true); }
+  catch (e) { setMsg(e.message); }
+}
+function setMsg(t, ok){ $("msg").className = ok ? "ok" : (t === "Saving…" || t.startsWith("Uploading") ? "muted" : "err"); $("msg").textContent = t; }
+
+$("file").onchange = () => { $("upload").disabled = !$("file").files.length; };
+
+function shrink(file){
+  return new Promise((resolve, reject) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const max = 1200, k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url); resolve(c.toDataURL("image/jpeg", 0.85));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Could not read " + file.name)); };
+    img.src = url;
+  });
+}
+
+$("upload").onclick = async () => {
+  const files = [...$("file").files]; if (!files.length) return;
+  let mode = document.querySelector('input[name=mode]:checked').value;
+  $("upload").disabled = true;
+  try {
+    for (let i = 0; i < files.length; i++) {
+      setMsg("Uploading " + (i + 1) + " of " + files.length + "…");
+      const data = await shrink(files[i]);
+      const j = await api("/photo", { id: current.id, image: data, mode });
+      localPreview[j.path] = data; current.images = j.images; renderPhotos();
+      mode = "add"; // after a replace, the next files are added
+    }
+    $("file").value = ""; setMsg("Uploaded! It will show in the shop in about 1–2 minutes.", true);
+  } catch (e) { setMsg(e.message); $("upload").disabled = false; }
+};
+
+if (pw) load().catch(() => logout());
+</script>
+</body>
+</html>
