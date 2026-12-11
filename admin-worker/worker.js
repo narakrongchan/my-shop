@@ -1,4 +1,4 @@
-// NP-Shop admin service (Cloudflare Worker "sweet-flower-2788").
+// NP-Shop admin service (Cloudflare Worker "np-shop-admin").
 // Saves product photos into the GitHub repo that hosts np-shop-kh.com.
 // Secrets (Cloudflare → Worker → Settings → Variables and Secrets):
 //   ADMIN_PASSWORD  password your team types on np-shop-kh.com/admin
