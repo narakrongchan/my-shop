@@ -35,10 +35,10 @@ input[type=password],input[type=search],select{width:100%;padding:11px 12px;bord
 .drop{border:2px dashed #ccd;border-radius:12px;padding:18px;text-align:center;color:#667}
 label.radio{display:flex;gap:6px;align-items:center}
 .muted{color:#667;font-size:13px}
-.tabs{display:flex;gap:6px;margin-bottom:14px}
-.tabs button{flex:1;border:0;border-radius:10px;padding:11px 6px;font:inherit;font-weight:600;background:#e9eaee;color:#1c1e21;cursor:pointer}
+.tabs{display:flex;gap:6px;padding:10px 0;position:sticky;top:50px;z-index:4;background:#f4f5f7;margin-bottom:4px}
+.tabs button{flex:1;border:0;border-radius:10px;padding:11px 4px;font-size:14px;font:inherit;font-weight:600;background:#e9eaee;color:#1c1e21;cursor:pointer}
 .tabs button[aria-pressed=true]{background:#c62828;color:#fff}
-input[type=text],input[type=date]{width:100%;padding:10px 12px;border:1px solid #ccd;border-radius:10px;font:inherit;background:#fff}
+input[type=text],input[type=date],input[type=number],textarea{width:100%;padding:10px 12px;border:1px solid #ccd;border-radius:10px;font:inherit;background:#fff}
 .cat{border:1px solid #e3e5ea;border-radius:12px;padding:12px;margin-bottom:12px;background:#fafbfc}
 .line{display:flex;gap:8px;align-items:center;margin-bottom:8px}
 .line>.col{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
@@ -57,6 +57,11 @@ input[type=text],input[type=date]{width:100%;padding:10px 12px;border:1px solid 
 .bprev .t small{display:block;font-weight:400;font-size:14px;opacity:.9}
 .field{margin-bottom:8px}
 .field>span{display:block;font-size:13px;color:#445;margin-bottom:3px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.check{display:flex;gap:8px;align-items:center;margin:6px 0 10px}
+.check input{width:20px;height:20px}
+textarea{resize:vertical;min-height:70px}
+.danger{background:#fdecea;color:#c62828}
 .savebar{position:sticky;bottom:0;background:#f4f5f7;padding:10px 0}
 </style>
 </head>
@@ -73,14 +78,28 @@ input[type=text],input[type=date]{width:100%;padding:10px 12px;border:1px solid 
 
   <section id="app" hidden>
     <div class="tabs" id="tabs">
-      <button type="button" data-tab="photos" aria-pressed="true">Product photos</button>
+      <button type="button" data-tab="photos" aria-pressed="true">Products</button>
       <button type="button" data-tab="cats" aria-pressed="false">Categories</button>
       <button type="button" data-tab="bans" aria-pressed="false">Banners</button>
+      <button type="button" data-tab="brands" aria-pressed="false">Brands</button>
     </div>
     <div id="tab-photos">
     <div class="card" id="pick">
       <div class="row"><input type="search" id="q" placeholder="Search product name…" style="flex:1">
       <select id="filter" style="width:auto"><option value="all">All products</option><option value="none">No photo yet</option></select></div>
+      <div style="margin-top:10px"><button class="btn" id="newBtn" type="button">+ Add new product</button></div>
+      <div class="cat" id="newForm" hidden style="margin-top:10px">
+        <h3 style="margin:0 0 8px">New product</h3>
+        <label class="field"><span>Name</span><input type="text" id="nName" maxlength="120"></label>
+        <div class="grid2">
+          <label class="field"><span>Brand</span><select id="nBrand"></select></label>
+          <label class="field"><span>Price (USD)</span><input type="number" id="nPrice" min="0" step="0.01"></label>
+          <label class="field"><span>Category</span><select id="nCat"></select></label>
+          <label class="field"><span>Subcategory</span><select id="nSub"></select></label>
+        </div>
+        <div class="row"><button class="btn" id="nSave" type="button">Create product</button><button class="btn gray" id="nCancel" type="button">Cancel</button></div>
+        <div id="nMsg"></div>
+      </div>
       <div class="list" id="list"></div>
     </div>
 
@@ -88,7 +107,23 @@ input[type=text],input[type=date]{width:100%;padding:10px 12px;border:1px solid 
       <button class="btn gray" id="back" type="button">‹ Back to products</button>
       <h2 id="pName" style="margin:12px 0 2px"></h2>
       <div class="muted" id="pMeta"></div>
-      <div class="row" style="margin-top:10px">
+      <div class="cat" style="margin-top:12px">
+        <h3 style="margin:0 0 8px">Details</h3>
+        <label class="field"><span>Name</span><input type="text" id="dName" maxlength="120"></label>
+        <div class="grid2">
+          <label class="field"><span>Brand</span><select id="dBrand"></select></label>
+          <label class="field"><span>Part number / SKU</span><input type="text" id="dSku" maxlength="40"></label>
+          <label class="field"><span>Price (USD)</span><input type="number" id="dPrice" min="0" step="0.01"></label>
+          <label class="field"><span>Sale price (empty = no sale)</span><input type="number" id="dSale" min="0" step="0.01"></label>
+        </div>
+        <label class="field"><span>Condition (empty = new, or e.g. "Used – like new")</span><input type="text" id="dCond" maxlength="40"></label>
+        <label class="field"><span>Description</span><textarea id="dDesc" maxlength="2000"></textarea></label>
+        <label class="check"><input type="checkbox" id="dStock"> In stock (untick = shows "Sold out")</label>
+        <div class="row"><button class="btn" id="dSave" type="button">Save details</button><button class="btn danger" id="dDelete" type="button">Delete product</button></div>
+        <div id="dMsg"></div>
+      </div>
+      <div class="muted" style="margin-top:10px">Category</div>
+      <div class="row" style="margin-top:4px">
         <select id="pCat" style="flex:1;width:auto" aria-label="Category"></select>
         <select id="pSub" style="flex:1;width:auto" aria-label="Subcategory"></select>
         <button class="btn gray" id="pCatSave" type="button">Move</button>
@@ -127,13 +162,22 @@ input[type=text],input[type=date]{width:100%;padding:10px 12px;border:1px solid 
         <div class="savebar"><button class="btn" id="saveBans" type="button">Save banners</button><div id="banMsg"></div></div>
       </div>
     </div>
+    <div id="tab-brands" hidden>
+      <div class="card">
+        <h2 style="margin-top:0">Brands</h2>
+        <p class="muted">Tap a logo box to choose a logo picture. Press <b>Save brands</b> when you are done.</p>
+        <div id="brandList"></div>
+        <button class="btn gray" id="addBrand" type="button">+ Add brand</button>
+        <div class="savebar"><button class="btn" id="saveBrands" type="button">Save brands</button><div id="brandMsg"></div></div>
+      </div>
+    </div>
   </section>
   <input type="file" id="pickOne" accept="image/*" hidden>
 </main>
 <script>
 const API = "https://np-shop-admin.narakrongchan1717.workers.dev";
 const $ = id => document.getElementById(id);
-let pw = sessionStorage.getItem("npAdminPw") || "", products = [], current = null, categories = [], banners = [];
+let pw = sessionStorage.getItem("npAdminPw") || "", products = [], current = null, categories = [], banners = [], brands = [];
 const localPreview = {};
 
 const srcOf = s => localPreview[s] || (/^https?:/.test(s) ? s : "/" + s.replace(/^\//, ""));
@@ -159,7 +203,9 @@ async function load(){
   products = j.products;
   categories = (j.categories || []).map(c => ({ ...c, orig: c.name, subcategories: (c.subcategories || []).map(n => ({ name: n, orig: n, image: (c.subImages || {})[n] || "" })) }));
   banners = (j.banners || []).map(b => ({ ...b }));
-  renderCats(); renderBans();
+  products.forEach(p => Object.assign(p, (j.extra || {})[p.id] || {}));
+  brands = (j.brands || []).map(b => ({ ...b, orig: b.name }));
+  renderCats(); renderBans(); renderBrands();
   $("login").hidden = true; $("app").hidden = false; $("logout").hidden = false;
   renderList();
 }
@@ -197,7 +243,7 @@ function openProduct(id){
   $("pick").hidden = true; $("edit").hidden = false;
   $("pName").textContent = current.name;
   $("pMeta").textContent = current.brand + " · " + current.category + (current.subcategory ? " › " + current.subcategory : "");
-  fillCatSelect();
+  fillCatSelect(); fillDetails();
   $("file").value = ""; $("upload").disabled = true; $("msg").textContent = "";
   renderPhotos(); window.scrollTo(0, 0);
 }
@@ -260,7 +306,7 @@ $("upload").onclick = async () => {
 // ---------- Tabs ----------
 document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
   document.querySelectorAll("#tabs button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
-  ["photos", "cats", "bans"].forEach(t => $("tab-" + t).hidden = t !== b.dataset.tab);
+  ["photos", "cats", "bans", "brands"].forEach(t => $("tab-" + t).hidden = t !== b.dataset.tab);
   window.scrollTo(0, 0);
 });
 const savedCats = () => categories.filter(c => c.orig);
@@ -347,7 +393,7 @@ function renderCats(){
       [cnt, ...(c.image ? [mini("Remove picture", () => { c.image = ""; renderCats(); })] : []),
        mini("↑", () => move(categories, i, -1, renderCats)), mini("↓", () => move(categories, i, 1, renderCats)),
        mini("Delete", () => {
-         if (n) return alert(n + " product(s) are in this category. Move them to another category first (Product photos tab → open the product → Move).");
+         if (n) return alert(n + " product(s) are in this category. Move them to another category first (Products tab → open the product → Move).");
          if (confirm("Delete the category \u201c" + c.name + "\u201d?")) { categories.splice(i, 1); renderCats(); }
        }, true)]));
     const subs = document.createElement("div"); subs.className = "subs";
@@ -360,7 +406,7 @@ function renderCats(){
         [sc, ...(s.image ? [mini("Remove picture", () => { s.image = ""; renderCats(); })] : []),
          mini("↑", () => move(c.subcategories, k, -1, renderCats)), mini("↓", () => move(c.subcategories, k, 1, renderCats)),
          mini("Delete", () => {
-           if (m) return alert(m + " product(s) are in this subcategory. Move them first (Product photos tab → open the product → Move).");
+           if (m) return alert(m + " product(s) are in this subcategory. Move them first (Products tab → open the product → Move).");
            if (confirm("Delete the subcategory \u201c" + s.name + "\u201d?")) { c.subcategories.splice(k, 1); renderCats(); }
          }, true)]);
       subs.appendChild(l);
@@ -440,6 +486,103 @@ $("saveBans").onclick = async () => {
     msgFor($("banMsg"), "Saved! The shop updates in about 1–2 minutes.", true);
   } catch (e) { msgFor($("banMsg"), e.message); }
   $("saveBans").disabled = false;
+};
+
+// ---------- Product details ----------
+const savedBrands = () => brands.filter(b => b.orig).map(b => b.orig);
+function fillBrandSelect(sel, val){
+  sel.innerHTML = '<option value="">(no brand)</option>';
+  savedBrands().forEach(n => { const o = document.createElement("option"); o.value = o.textContent = n; sel.appendChild(o); });
+  if (val && !savedBrands().includes(val)) { const o = document.createElement("option"); o.value = o.textContent = val; sel.appendChild(o); }
+  sel.value = val || "";
+}
+function fillDetails(){
+  $("dName").value = current.name; fillBrandSelect($("dBrand"), current.brand);
+  $("dSku").value = current.sku || ""; $("dPrice").value = current.price ?? "";
+  $("dSale").value = current.discountPrice ?? ""; $("dCond").value = current.condition || "";
+  $("dDesc").value = current.description || ""; $("dStock").checked = current.inStock !== false;
+  $("dMsg").textContent = "";
+}
+$("dSave").onclick = async () => {
+  msgFor($("dMsg"), "Saving…"); $("dSave").disabled = true;
+  try {
+    const j = await api("/product/save", { id: current.id, name: $("dName").value, brand: $("dBrand").value, sku: $("dSku").value,
+      price: $("dPrice").value, discountPrice: $("dSale").value, condition: $("dCond").value, description: $("dDesc").value, inStock: $("dStock").checked });
+    const p = j.product;
+    Object.assign(current, { name: p.name, brand: p.brand, sku: p.sku || "", price: p.price, discountPrice: p.discountPrice, condition: p.condition || "", description: p.description, inStock: p.inStock });
+    if (p.discountPrice === undefined) delete current.discountPrice;
+    $("pName").textContent = current.name;
+    $("pMeta").textContent = current.brand + " · " + current.category + (current.subcategory ? " › " + current.subcategory : "");
+    fillDetails(); msgFor($("dMsg"), "Saved! The shop updates in about 1–2 minutes.", true);
+  } catch (e) { msgFor($("dMsg"), e.message); }
+  $("dSave").disabled = false;
+};
+$("dDelete").onclick = async () => {
+  if (!confirm("Delete “" + current.name + "” from the shop? This cannot be undone here.")) return;
+  msgFor($("dMsg"), "Deleting…");
+  try {
+    await api("/product/delete", { id: current.id });
+    products = products.filter(p => p !== current); current = null;
+    $("edit").hidden = true; $("pick").hidden = false; renderList(); renderCats(); renderBrands();
+  } catch (e) { msgFor($("dMsg"), e.message); }
+};
+
+// ---------- New product ----------
+function fillNewSub(){
+  const ss = $("nSub"); ss.innerHTML = '<option value="">(no subcategory)</option>';
+  const c = savedCats().find(c => c.orig === $("nCat").value);
+  (c ? c.subcategories.filter(x => x.orig) : []).forEach(x => { const o = document.createElement("option"); o.value = o.textContent = x.orig; ss.appendChild(o); });
+}
+$("nCat").onchange = fillNewSub;
+$("newBtn").onclick = () => {
+  $("newForm").hidden = false; $("newBtn").hidden = true; $("nMsg").textContent = "";
+  $("nName").value = ""; $("nPrice").value = ""; fillBrandSelect($("nBrand"), "");
+  const cs = $("nCat"); cs.innerHTML = ""; savedCats().forEach(c => { const o = document.createElement("option"); o.value = o.textContent = c.orig; cs.appendChild(o); });
+  fillNewSub(); $("nName").focus();
+};
+$("nCancel").onclick = () => { $("newForm").hidden = true; $("newBtn").hidden = false; };
+$("nSave").onclick = async () => {
+  msgFor($("nMsg"), "Saving…"); $("nSave").disabled = true;
+  try {
+    const j = await api("/product/new", { name: $("nName").value, brand: $("nBrand").value, price: $("nPrice").value || 0, category: $("nCat").value, subcategory: $("nSub").value });
+    const p = j.product; products.unshift(p);
+    $("newForm").hidden = true; $("newBtn").hidden = false;
+    renderCats(); renderBrands(); openProduct(p.id);
+    setMsg("Product created! Now add photos below. It shows in the shop in about 1–2 minutes.", true);
+  } catch (e) { msgFor($("nMsg"), e.message); }
+  $("nSave").disabled = false;
+};
+
+// ---------- Brands ----------
+function renderBrands(){
+  const box = $("brandList"); box.innerHTML = "";
+  brands.forEach((b, i) => {
+    const n = b.orig ? products.filter(p => p.brand === b.orig).length : 0;
+    const cnt = document.createElement("span"); cnt.className = "count"; cnt.textContent = n + " item" + (n === 1 ? "" : "s");
+    const d = document.createElement("div"); d.className = "cat";
+    d.appendChild(itemRow(
+      picBox(b.logo, "Logo", async f => { try { b.logo = await uploadPicture(f, "brands", $("brandMsg")); renderBrands(); } catch (e) { msgFor($("brandMsg"), e.message); } }),
+      textBox(b.name, "Brand name", v => b.name = v),
+      [cnt, ...(b.logo ? [mini("Remove logo", () => { b.logo = ""; renderBrands(); })] : []),
+       mini("↑", () => move(brands, i, -1, renderBrands)), mini("↓", () => move(brands, i, 1, renderBrands)),
+       mini("Delete", () => {
+         if (n) return alert(n + " product(s) use this brand. Change their brand first (Products tab → open the product → Details).");
+         if (confirm("Delete the brand “" + b.name + "”?")) { brands.splice(i, 1); renderBrands(); }
+       }, true)]));
+    box.appendChild(d);
+  });
+}
+$("addBrand").onclick = () => { brands.push({ name: "", orig: "", logo: "" }); renderBrands(); const ins = $("brandList").querySelectorAll("input[type=text]"); ins[ins.length - 1].focus(); };
+$("saveBrands").onclick = async () => {
+  const renames = brands.filter(b => b.orig && b.orig !== b.name.trim()).map(b => ({ from: b.orig, to: b.name.trim() }));
+  msgFor($("brandMsg"), "Saving…"); $("saveBrands").disabled = true;
+  try {
+    const j = await api("/brands", { brands: brands.map(b => ({ name: b.name.trim(), logo: b.logo || "" })), renames });
+    j.products.forEach(x => { const p = products.find(p => p.id === x.id); if (p) p.brand = x.brand; });
+    brands = j.brands.map(b => ({ ...b, orig: b.name })); renderBrands(); renderList();
+    msgFor($("brandMsg"), "Saved! The shop updates in about 1–2 minutes.", true);
+  } catch (e) { msgFor($("brandMsg"), e.message); }
+  $("saveBrands").disabled = false;
 };
 
 if (pw) load().catch(() => logout());

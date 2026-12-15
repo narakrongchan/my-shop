@@ -110,6 +110,42 @@ function cleanBanners(list, products) {
   });
 }
 
+function cleanBrands(list) {
+  if (!Array.isArray(list)) throw new Error("Bad brand list");
+  const seen = new Set();
+  return list.map(b => {
+    const name = clean(b && b.name, 40);
+    if (!name) throw new Error("Every brand needs a name");
+    if (seen.has(name.toLowerCase())) throw new Error("Two brands are called " + name);
+    seen.add(name.toLowerCase());
+    const out = { name };
+    const logo = okImagePath(b.logo, "brands") || (typeof b.logo === "string" && /^images\/brands\/[a-z0-9.-]+\.(png|svg|jpg|webp)(\?v=\d+)?$/.test(b.logo) ? b.logo : "");
+    if (logo) out.logo = logo;
+    return out;
+  });
+}
+
+const money = v => { const n = Math.round(Number(v) * 100) / 100; return isFinite(n) && n >= 0 ? n : null; };
+
+// Copy the editable product fields from the admin page onto a product.
+function applyDetails(p, b, d) {
+  if (b.name !== undefined) { const n = clean(b.name, 120); if (!n) throw new Error("The product needs a name"); p.name = n; }
+  if (b.brand !== undefined) {
+    const brand = clean(b.brand, 40);
+    if (brand && !(d.brands || []).some(x => (x.name || x) === brand)) throw new Error("Unknown brand: " + brand);
+    p.brand = brand;
+  }
+  if (b.price !== undefined) { const v = money(b.price); if (v === null) throw new Error("Price must be a number"); p.price = v; }
+  if (b.discountPrice !== undefined) {
+    const v = b.discountPrice === "" || b.discountPrice === null ? null : money(b.discountPrice);
+    if (v && v < p.price) p.discountPrice = v; else if (v && v >= p.price) throw new Error("Sale price must be lower than the normal price"); else delete p.discountPrice;
+  }
+  if (b.inStock !== undefined) p.inStock = !!b.inStock;
+  if (b.description !== undefined) p.description = String(b.description == null ? "" : b.description).replace(/[\u0000-\u0009\u000b-\u001f]/g, " ").trim().slice(0, 2000);
+  if (b.sku !== undefined) { const v = clean(b.sku, 40); if (v) p.sku = v; else delete p.sku; }
+  if (b.condition !== undefined) { const v = clean(b.condition, 40); if (v) p.condition = v; else delete p.condition; }
+}
+
 const findProduct = (data, id) => {
   const p = (data.products || []).find(x => x.id === id);
   if (!p) throw new Error("Product not found: " + id);
@@ -135,6 +171,8 @@ export default {
           products: data.products.map(p => ({ id: p.id, name: p.name, brand: p.brand, category: p.category, subcategory: p.subcategory || "", images: p.images || [] })),
           categories: (data.categories || []).map(c => typeof c === "string" ? { name: c, subcategories: [] } : c),
           banners: data.banners || [],
+          brands: (data.brands || []).map(b => typeof b === "string" ? { name: b } : b),
+          extra: Object.fromEntries(data.products.map(p => [p.id, { price: p.price, discountPrice: p.discountPrice, inStock: p.inStock !== false, description: p.description || "", sku: p.sku || "", condition: p.condition || "" }])),
         }, 200, origin);
       }
 
@@ -142,7 +180,7 @@ export default {
       // used once the category or banner list is saved.
       if (request.method === "POST" && url.pathname === "/upload") {
         const body = await request.json();
-        const folder = body.folder === "banners" ? "banners" : body.folder === "categories" ? "categories" : "";
+        const folder = ["banners", "categories", "brands"].includes(body.folder) ? body.folder : "";
         const m = /^data:image\/(jpeg|png|webp);base64,(.+)$/.exec(body.image || "");
         if (!folder || !m) return json({ error: "Bad request" }, 400, origin);
         if (m[2].length * 0.75 > MAX_BYTES) return json({ error: "Picture is too large (max 3 MB)" }, 400, origin);
@@ -193,6 +231,66 @@ export default {
           return { category: p.category, subcategory: p.subcategory || "" };
         });
         return json({ ok: true, ...p }, 200, origin);
+      }
+
+      // Change a product's name, brand, price, sale price, stock and text.
+      if (request.method === "POST" && url.pathname === "/product/save") {
+        const b = await request.json();
+        const saved = await updateProducts(env, "Admin: edit product", d => {
+          const p = findProduct(d, String(b.id || ""));
+          applyDetails(p, b, d);
+          return p;
+        });
+        return json({ ok: true, product: saved }, 200, origin);
+      }
+
+      // Add a new product (photos are added afterwards like any other product).
+      if (request.method === "POST" && url.pathname === "/product/new") {
+        const b = await request.json();
+        const saved = await updateProducts(env, "Admin: add product", d => {
+          const name = clean(b.name, 120);
+          if (!name) throw new Error("The product needs a name");
+          let base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50) || "product", id = base, n = 2;
+          while (d.products.some(p => p.id === id)) id = base + "-" + n++;
+          const cat = clean(b.category), sub = clean(b.subcategory);
+          const c = (d.categories || []).find(x => (x.name || x) === cat);
+          if (!c) throw new Error("Choose a category");
+          const p = { id, name, brand: "", category: cat, subcategory: sub && (c.subcategories || []).includes(sub) ? sub : "", price: 0, images: [], options: {}, emoji: "📦", description: "", inStock: true };
+          applyDetails(p, b, d);
+          d.products.unshift(p);
+          return p;
+        });
+        return json({ ok: true, product: saved }, 200, origin);
+      }
+
+      // Remove a product from the shop.
+      if (request.method === "POST" && url.pathname === "/product/delete") {
+        const b = await request.json();
+        await updateProducts(env, "Admin: delete product", d => {
+          const p = findProduct(d, String(b.id || ""));
+          d.products = d.products.filter(x => x !== p);
+          for (const bn of d.banners || []) if (bn.product === p.id) delete bn.product;
+        });
+        return json({ ok: true }, 200, origin);
+      }
+
+      // Save the whole brand list. "renames" moves products to the new brand name.
+      if (request.method === "POST" && url.pathname === "/brands") {
+        const body = await request.json();
+        const brands = cleanBrands(body.brands);
+        const renames = Array.isArray(body.renames) ? body.renames : [];
+        const result = await updateProducts(env, "Admin: update brands", d => {
+          for (const r of renames) {
+            const from = clean(r.from), to = clean(r.to);
+            if (from && to) for (const p of d.products) if (p.brand === from) p.brand = to;
+          }
+          const names = new Set(brands.map(b => b.name));
+          const lost = d.products.filter(p => p.brand && !names.has(p.brand));
+          if (lost.length) throw new Error(lost.length + " product(s) still use the brand \"" + lost[0].brand + "\". Change their brand first.");
+          d.brands = brands;
+          return { brands, products: d.products.map(p => ({ id: p.id, brand: p.brand })) };
+        });
+        return json({ ok: true, ...result }, 200, origin);
       }
 
       // Save the whole banner list (order = order in the shop).
