@@ -155,18 +155,32 @@ function km(s){
 }
 window.shopT = s => lang === "km" ? (km(s) || s) : s;
 
-// Language switch button (top right)
+const fl = document.createElement("link");
+fl.rel = "stylesheet"; fl.href = "https://fonts.googleapis.com/css2?family=Noto+Sans+Khmer:wght@400;600;700&display=swap";
+document.head.appendChild(fl);
 const css = document.createElement("style");
-css.textContent = ".langbtn{position:fixed;top:12px;right:12px;z-index:9;border:1px solid color-mix(in srgb,currentColor 25%,transparent);border-radius:999px;padding:6px 14px;background:var(--bg,#fff);color:var(--fg,#111);font:600 14px/1.2 system-ui,sans-serif;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.12)}";
+css.textContent = ".langsw{position:fixed;top:10px;right:10px;z-index:9;display:flex;padding:3px;gap:2px;border-radius:999px;background:var(--bg,#fff);border:1px solid rgba(0,0,0,.15);box-shadow:0 2px 10px rgba(0,0,0,.15)}" +
+  ".langsw button{display:flex;align-items:center;gap:6px;border:0;border-radius:999px;padding:7px 12px 7px 8px;min-height:38px;background:transparent;color:var(--fg,#111);font:600 15px/1 system-ui,'Noto Sans Khmer',sans-serif;cursor:pointer}" +
+  ".langsw button.on{background:#111;color:#fff}" +
+  "header#top{padding-right:200px}" +
+  ".langsw svg{width:26px;height:17px;border-radius:3px;flex:none;box-shadow:0 0 0 1px rgba(0,0,0,.12)}";
 document.head.appendChild(css);
+const FLAG_KH = '<svg viewBox="0 0 30 20" aria-hidden="true"><rect width="30" height="20" fill="#032EA1"/><rect y="5" width="30" height="10" fill="#E00025"/><g fill="#fff"><rect x="7.5" y="12.6" width="15" height="1.1"/><path d="M13.6 12.6 14.3 7.6 15 6.2 15.7 7.6 16.4 12.6z"/><path d="M10.6 12.6 11.1 9 11.6 8 12.1 9 12.6 12.6z"/><path d="M17.4 12.6 17.9 9 18.4 8 18.9 9 19.4 12.6z"/><path d="M8.4 12.6 8.8 10.2 9.2 9.6 9.6 10.2 10 12.6z"/><path d="M20 12.6 20.4 10.2 20.8 9.6 21.2 10.2 21.6 12.6z"/></g></svg>';
+const FLAG_EN = '<svg viewBox="0 0 60 40" aria-hidden="true" preserveAspectRatio="none"><rect width="60" height="40" fill="#012169"/><path d="M0 0 60 40M60 0 0 40" stroke="#fff" stroke-width="8"/><path d="M0 0 60 40M60 0 0 40" stroke="#C8102E" stroke-width="3"/><path d="M30 0v40M0 20h60" stroke="#fff" stroke-width="12"/><path d="M30 0v40M0 20h60" stroke="#C8102E" stroke-width="7"/></svg>';
+
+// Language switch (top right): ខ្មែរ | EN, the current one is dark.
 function addSwitch(){
   if (document.getElementById("langBtn")) return;
-  const b = document.createElement("button");
-  b.id = "langBtn"; b.type = "button"; b.className = "langbtn";
-  b.textContent = lang === "km" ? "EN" : "ខ្មែរ";
-  b.setAttribute("aria-label", lang === "km" ? "Switch to English" : "ប្តូរទៅភាសាខ្មែរ");
-  b.onclick = () => { try { localStorage.setItem(KEY, lang === "km" ? "en" : "km"); } catch {} location.reload(); };
-  document.body.appendChild(b);
+  const box = document.createElement("div");
+  box.id = "langBtn"; box.className = "langsw"; box.setAttribute("role", "group"); box.setAttribute("aria-label", "Language / ភាសា");
+  [["km", FLAG_KH, "ខ្មែរ"], ["en", FLAG_EN, "EN"]].forEach(([code, flag, label]) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = code === lang ? "on" : ""; b.setAttribute("aria-pressed", code === lang ? "true" : "false");
+    b.innerHTML = flag; b.appendChild(document.createTextNode(label));
+    b.onclick = () => { if (code === lang) return; try { localStorage.setItem(KEY, code); } catch {} location.reload(); };
+    box.appendChild(b);
+  });
+  document.body.appendChild(box);
 }
 
 if (lang !== "km"){
@@ -175,9 +189,6 @@ if (lang !== "km"){
 }
 
 // Khmer needs its own font and no letter-spacing, or the vowels fall apart.
-const fl = document.createElement("link");
-fl.rel = "stylesheet"; fl.href = "https://fonts.googleapis.com/css2?family=Noto+Sans+Khmer:wght@400;600;700&display=swap";
-document.head.appendChild(fl);
 const kcss = document.createElement("style");
 kcss.textContent = "html[lang=km] body,html[lang=km] button,html[lang=km] input,html[lang=km] textarea,html[lang=km] select{font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Noto Sans Khmer','Khmer OS',sans-serif}html[lang=km] *{letter-spacing:0!important}";
 document.head.appendChild(kcss);
