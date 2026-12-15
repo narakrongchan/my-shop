@@ -4,6 +4,8 @@
 // Secrets (Cloudflare → Worker → Settings → Variables and Secrets):
 //   ADMIN_PASSWORD  password your team types on np-shop-kh.com/admin
 //   GITHUB_TOKEN    fine-grained GitHub token, repo my-shop, Contents: read & write
+import { WorkerEntrypoint } from "cloudflare:workers";
+
 const REPO = "narakrongchan/my-shop";
 const BRANCH = "main";
 const ALLOWED_ORIGINS = ["https://np-shop-kh.com", "https://www.np-shop-kh.com"];
@@ -152,6 +154,26 @@ const findProduct = (data, id) => {
   if (!p) throw new Error("Product not found: " + id);
   return p;
 };
+
+// Called only by the shop bot through a service binding (not reachable from the internet):
+// lowers stock when an order is confirmed/paid and puts it back when it's cancelled.
+export class StockService extends WorkerEntrypoint {
+  async adjust(changes, message) {
+    if (!Array.isArray(changes) || !changes.length) return [];
+    return updateProducts(this.env, clean(message, 100) || "Stock update", data => {
+      const out = [];
+      for (const c of changes.slice(0, 50)) {
+        const p = (data.products || []).find(x => x.id === c.id);
+        const d = Number(c && c.delta);
+        if (!p || typeof p.stock !== "number" || !Number.isInteger(d)) continue;
+        p.stock = Math.max(0, Math.min(99999, p.stock + d));
+        p.inStock = p.stock > 0;
+        out.push({ id: p.id, name: p.name, stock: p.stock });
+      }
+      return out;
+    });
+  }
+}
 
 export default {
   async fetch(request, env) {

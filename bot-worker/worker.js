@@ -54,6 +54,7 @@ function buildOrder(shop, raw, cardEnabled) {
     if (!p) return E("One of the products is no longer available. Please open the shop again.", "ទំនិញមួយមិនមានលក់ទៀតទេ។ សូមបើកហាងម្តងទៀត។");
     if (!p.inStock) return E(`Sorry, ${p.name} just sold out. Please remove it and order again.`, `សូមអភ័យទោស ${p.name} ទើបតែអស់ពីស្តុក។ សូមដកវាចេញ ហើយកម្មង់ម្តងទៀត។`);
     if (!Number.isInteger(qty) || qty < 1 || qty > 99) return E("A quantity in your order wasn't valid. Please try again.", "ចំនួនទំនិញក្នុងការកម្មង់មិនត្រឹមត្រូវ។ សូមព្យាយាមម្តងទៀត។");
+    if (typeof p.stock === "number" && qty > p.stock) return E(`Sorry, only ${p.stock} of ${p.name} left. Please change the quantity and order again.`, `សូមអភ័យទោស ${p.name} នៅសល់តែ ${p.stock} ប៉ុណ្ណោះ។ សូមកែចំនួន ហើយកម្មង់ម្តងទៀត។`);
     const opts = {};
     const given = rawOpts && typeof rawOpts === "object" ? rawOpts : {};
     for (const [k, choices] of Object.entries(p.options || {})) {
@@ -556,6 +557,7 @@ function makeApp(env) {
       o.paidAt = new Date().toISOString();
       addLog(o, "💳 Paid by card", "Customer");
       await putOrder(o);
+      await syncStock(o);
       await say(chat, tr(o, `💳 Payment received for order #${o.id}. Thank you! We're preparing it now.`, `💳 យើងបានទទួលការបង់ប្រាក់សម្រាប់ការកម្មង់ #${o.id}។ អរគុណ! យើងកំពុងរៀបចំទំនិញឥឡូវនេះ។`));
       await refreshStaff(shop2, o, null);
       await sendInvoiceToCustomer(shop2, o, "card");
@@ -757,11 +759,33 @@ function makeApp(env) {
     await notifyStaff((c) => say(c, `🧾 E-Invoice <b>#${no}</b> (${state}) for order <b>#${o.id}</b> (${money(shop, o.total)}) ${staffNote}.`, extra));
   }
 
+  // Stock (needs the STOCK service binding to np-shop-admin, entrypoint StockService):
+  // items leave stock once, when the order is confirmed, paid or shipped, and go back if it's cancelled.
+  async function syncStock(o) {
+    const sold = o.paid || ["confirmed", "shipped", "delivered"].includes(o.status);
+    if (sold && !o.stockTaken) return moveStock(o, -1);
+    if (o.status === "cancelled" && o.stockTaken) return moveStock(o, 1);
+  }
+  async function moveStock(o, sign) {
+    if (!env.STOCK || typeof env.STOCK.adjust !== "function") return;
+    try {
+      const res = await env.STOCK.adjust(o.lines.map((l) => ({ id: l.id, delta: sign * l.qty })), `Stock ${sign < 0 ? "sold" : "returned"}: order #${o.id}`);
+      o.stockTaken = sign < 0;
+      const out = (res || []).filter((r) => r.stock === 0).map((r) => r.name);
+      addLog(o, sign < 0 ? "📦 Stock updated" + (out.length ? ` — SOLD OUT: ${out.join(", ")}` : "") : "📦 Stock put back", "Shop");
+    } catch (e) {
+      console.log("Stock update failed: " + e.message);
+      addLog(o, "⚠️ Stock not updated — please change it in admin", "Shop");
+    }
+    await putOrder(o);
+  }
+
   async function markPaid(shop, o, where, user) {
     o.paid = true;
     if (o.status === "new") o.status = "confirmed";
     o.paidAt = new Date().toISOString();
     addLog(o, `💰 Payment received ${money(shop, o.total)}`, user);
+    await syncStock(o);
     await sendInvoiceToCustomer(shop, o, "paid");
     await refreshStaff(shop, o, where);
   }
@@ -861,6 +885,7 @@ function makeApp(env) {
     o.status = st;
     addLog(o, STATUS[st], q.from);
     await putOrder(o);
+    await syncStock(o);
     await answer(`Order #${o.id}: ${STATUS[st]}`);
     if (st === "confirmed" && wasNew) {
       await sendInvoiceToCustomer(shop, o, "confirm");
