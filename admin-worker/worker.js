@@ -141,14 +141,7 @@ function applyDetails(p, b, d) {
     if (v && v < p.price) p.discountPrice = v; else if (v && v >= p.price) throw new Error("Sale price must be lower than the normal price"); else delete p.discountPrice;
   }
   if (b.inStock !== undefined) p.inStock = !!b.inStock;
-  if (b.stock !== undefined) {
-    if (b.stock === "" || b.stock === null) delete p.stock;
-    else {
-      const q = Number(b.stock);
-      if (!Number.isInteger(q) || q < 0 || q > 99999) throw new Error("Qty in stock must be a whole number from 0");
-      p.stock = q; p.inStock = q > 0;
-    }
-  }
+  if (b.stock !== undefined) { if (b.stock === "" || b.stock === null) delete p.stock; else { const q = Number(b.stock); if (!Number.isInteger(q) || q < 0 || q > 99999) throw new Error("Qty in stock must be a whole number from 0"); p.stock = q; p.inStock = q > 0; } }
   if (b.description !== undefined) p.description = String(b.description == null ? "" : b.description).replace(/[\u0000-\u0009\u000b-\u001f]/g, " ").trim().slice(0, 2000);
   if (b.sku !== undefined) { const v = clean(b.sku, 40); if (v) p.sku = v; else delete p.sku; }
   if (b.condition !== undefined) { const v = clean(b.condition, 40); if (v) p.condition = v; else delete p.condition; }
