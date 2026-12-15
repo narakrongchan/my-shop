@@ -48,6 +48,7 @@ else if (p.variants && p.variants.length > 1) info.appendChild(el("div", "psku",
 const vv = variantFor(p, chosen), vi = vv && vv.image ? imgs.indexOf(vv.image) : -1;
 if (vi > 0) requestAnimationFrame(() => { track.scrollLeft = vi * track.clientWidth; });
 if (!p.inStock) info.appendChild(el("div", "sold", "Sold out"));
+else if (typeof p.stock === "number") info.appendChild(el("div", "stockn" + (p.stock <= 3 ? " low" : ""), p.stock <= 3 ? "Only " + p.stock + " left" : p.stock + " in stock"));
 const err = el("p", "err"); err.id = "optErr"; err.hidden = true; info.appendChild(err);
 box.appendChild(info);
 
@@ -64,7 +65,7 @@ function addCurrent(){
 const p = product(current); if (!p || !p.inStock) return;
 const miss = optNames(p).filter(k => !chosen[k]);
 if (miss.length){ const e = $("optErr"); e.textContent = "Please choose " + miss.join(" and ").toLowerCase() + "."; e.hidden = false; return; }
-addToCart(p.id, chosen, 1);
+if (addToCart(p.id, chosen, 1) === false) return;
 try { tg && tg.HapticFeedback.notificationOccurred("success"); } catch {}
 refresh();
 toast("Added to cart · View order ›", goCheckout);

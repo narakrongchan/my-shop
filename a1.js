@@ -37,6 +37,11 @@ return e;
 }
 
 function addToCart(id, opts, n){
+const sp = product(id);
+if (n > 0 && sp && typeof sp.stock === "number"){
+const have = lines().filter(x => x.id === id).reduce((s, x) => s + x.qty, 0);
+if (have + n > sp.stock){ toast("Only " + sp.stock + " left in stock"); return false; }
+}
 const k = keyOf(id, opts);
 const l = cart[k] || (cart[k] = { id, qty: 0, opts: { ...opts } });
 l.qty = Math.min(99, l.qty + n);
