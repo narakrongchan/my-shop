@@ -1,6 +1,8 @@
 // NP-Shop Telegram bot ("NP Sales Assistant") — Cloudflare Worker np-shop-bot.
 // Settings in Cloudflare: BOT_TOKEN, WEBHOOK_SECRET (secrets), ORDER_GROUP_ID, SELLER_CHAT_ID,
-// WEBAPP_URL, optional BANK_DETAILS / PAYMENT_PROVIDER_TOKEN, and the KV binding ORDERS.
+// WEBAPP_URL, optional BANK_DETAILS / PAYMENT_PROVIDER_TOKEN / REPORT_CHAT_ID, and the KV binding ORDERS.
+// Daily sales report: add a Cron trigger "0 15 * * *" (10 PM Cambodia time). It goes to REPORT_CHAT_ID,
+// or SELLER_CHAT_ID if that isn't set. Staff can also type /report in the order group or the seller chat.
 const STATUS = { new: "🆕 New", confirmed: "✅ Confirmed", shipped: "🚚 On the way", delivered: "📦 Delivered", cancelled: "❌ Cancelled" };
 const PAY_LABEL = { cod: "Cash on delivery", transfer: "Bank transfer", card: "Card in Telegram" };
 const WEB_LIMIT = 5;
@@ -192,6 +194,188 @@ const whoName = (u) => {
   return (n || (u.username ? "@" + u.username : "Team")).slice(0, 40);
 };
 
+// ---------- Sales reports (daily message at 10 PM + Excel file) ----------
+const TZ_OFFSET_MS = 7 * 3600e3; // Cambodia time (UTC+7, no daylight saving)
+const CUTOFF_HOUR = 22; // a "sales day" runs from 10 PM the day before to 10 PM
+
+const ymd = (ms) => new Date(ms + TZ_OFFSET_MS).toISOString().slice(0, 10);
+const shortDay = (ms) => new Date(ms + TZ_OFFSET_MS).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
+// UTC time of 10 PM Cambodia time on the given Cambodia date ("2026-12-15").
+const cutoffOn = (day) => Date.parse(day + "T00:00:00Z") - TZ_OFFSET_MS + CUTOFF_HOUR * 3600e3;
+
+// The sales day that ends at the next 10 PM after `now` (or at `now` if it is exactly 10 PM).
+function salesDay(now) {
+  let end = cutoffOn(ymd(now));
+  if (end < now - 60e3) end += 864e5;
+  return { from: end - 864e5, to: end, title: `Daily sales — ${shortDay(end - 3600e3)}`,
+    range: `10 PM ${shortDay(end - 864e5)} → 10 PM ${shortDay(end)}`, file: `NP-Shop sales ${ymd(end - 3600e3)}` };
+}
+function monthRange(y, m) {
+  const from = Date.parse(`${y}-${String(m).padStart(2, "0")}-01T00:00:00Z`) - TZ_OFFSET_MS;
+  const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
+  const to = Date.parse(`${next}-01T00:00:00Z`) - TZ_OFFSET_MS;
+  const name = new Date(from + TZ_OFFSET_MS).toLocaleDateString("en-GB", { timeZone: "UTC", month: "long", year: "numeric" });
+  return { from, to, title: `Monthly sales — ${name}`, range: `1 – ${shortDay(to - 1)}`, file: `NP-Shop sales ${y}-${String(m).padStart(2, "0")}` };
+}
+// "/report" text after the command → a time range, or null if not understood.
+function reportRange(arg, now) {
+  const a = String(arg || "").trim().toLowerCase();
+  if (!a || a === "today") return salesDay(now);
+  if (a === "yesterday") return salesDay(salesDay(now).from - 1);
+  let m = a.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (m) {
+    const day = `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+    return isNaN(Date.parse(day)) ? null : salesDay(cutoffOn(day));
+  }
+  if (a === "month") { const d = ymd(now); return monthRange(+d.slice(0, 4), +d.slice(5, 7)); }
+  if (a === "lastmonth" || a === "last month") { const d = ymd(now); const y = +d.slice(0, 4), mo = +d.slice(5, 7); return mo === 1 ? monthRange(y - 1, 12) : monthRange(y, mo - 1); }
+  m = a.match(/^(\d{4})-(\d{1,2})$/);
+  if (m && +m[2] >= 1 && +m[2] <= 12) return monthRange(+m[1], +m[2]);
+  return null;
+}
+
+function summarize(orders) {
+  const live = orders.filter((o) => o.status !== "cancelled");
+  const sum = (list, f) => round2(list.reduce((s, o) => s + (Number(f(o)) || 0), 0));
+  const products = new Map();
+  for (const o of live) for (const l of o.lines || []) {
+    const p = products.get(l.name) || { name: l.name, qty: 0, amount: 0 };
+    p.qty += l.qty; p.amount = round2(p.amount + l.price * l.qty);
+    products.set(l.name, p);
+  }
+  const byStatus = {};
+  for (const o of orders) byStatus[o.status] = (byStatus[o.status] || 0) + 1;
+  return {
+    count: orders.length, live: live.length, cancelled: orders.length - live.length,
+    total: sum(live, (o) => o.total), items: sum(live, (o) => o.items), delivery: sum(live, (o) => o.delivery), discount: sum(live, (o) => o.discount),
+    paid: sum(live.filter((o) => o.paid), (o) => o.total), unpaid: sum(live.filter((o) => !o.paid), (o) => o.total),
+    pendingDelivery: live.filter((o) => o.delivery == null).length,
+    web: orders.filter((o) => o.source === "web").length, byStatus,
+    top: [...products.values()].sort((a, b) => b.amount - a.amount || b.qty - a.qty)
+  };
+}
+
+function reportText(shop, r, s) {
+  const $ = (n) => money(shop, n);
+  let t = `📊 <b>${esc(r.title)}</b>\n<i>${esc(r.range)}</i>\n\n`;
+  if (!s.count) return t + "No orders in this period.";
+  t += `🧾 Orders: <b>${s.count}</b>${s.cancelled ? ` (${s.cancelled} cancelled)` : ""}${s.web ? ` · ${s.web} from website` : ""}\n` +
+    `💵 Sales: <b>${$(s.total)}</b>\n` +
+    `   Items ${$(s.items)}${s.discount ? ` · Discounts −${$(s.discount)}` : ""} · Delivery ${$(s.delivery)}\n` +
+    `💰 Paid: <b>${$(s.paid)}</b>\n⏳ Not paid yet: <b>${$(s.unpaid)}</b>\n`;
+  if (s.pendingDelivery) t += `🚚 ${s.pendingDelivery} order(s) still need a delivery fee\n`;
+  const st = Object.entries(s.byStatus).map(([k, n]) => `${STATUS[k] || k} ${n}`).join(" · ");
+  if (st) t += `\n${st}\n`;
+  if (s.top.length) t += `\n🏆 <b>Top products</b>\n` + s.top.slice(0, 5).map((p, i) => `${i + 1}. ${esc(p.name)} × ${p.qty} — ${$(p.amount)}`).join("\n") + "\n";
+  return t + `\n📎 Full details are in the Excel file below.`;
+}
+
+// ---------- Tiny Excel (.xlsx) writer: no libraries needed ----------
+const CRC_TABLE = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = (b) => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = CRC_TABLE[(c ^ b[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+
+function zip(files) {
+  const enc = new TextEncoder(), parts = [], central = [];
+  let offset = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name), data = enc.encode(f.data), crc = crc32(data);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true);
+    h.setUint16(12, 0x21, true); h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, name.length, true);
+    parts.push(new Uint8Array(h.buffer), name, data);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true);
+    c.setUint16(14, 0x21, true); c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, name.length, true); c.setUint32(42, offset, true);
+    central.push(new Uint8Array(c.buffer), name);
+    offset += 30 + name.length + data.length;
+  }
+  const cdSize = central.reduce((s, p) => s + p.length, 0);
+  const e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, cdSize, true); e.setUint32(16, offset, true);
+  const all = [...parts, ...central, new Uint8Array(e.buffer)];
+  const out = new Uint8Array(all.reduce((s, p) => s + p.length, 0));
+  let p = 0; for (const a of all) { out.set(a, p); p += a.length; }
+  return out;
+}
+
+// sheets: [{ name, widths: [..], rows: [[cell, ...], ...] }]
+// cell: string | number | null | { v, s } where s = "b" bold, "m" money, "d" date (ms timestamp), "bm" bold money
+function xlsx(sheets) {
+  const x = (s) => String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const col = (i) => { let s = ""; for (i++; i; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + (i - 1) % 26) + s; return s; };
+  const STYLE = { b: 1, m: 2, d: 3, bm: 4 };
+  const cell = (v, ref) => {
+    let s = 0;
+    if (v && typeof v === "object") { s = STYLE[v.s] || 0; if (v.s === "d") v = v.v == null ? null : (v.v + TZ_OFFSET_MS) / 864e5 + 25569; else v = v.v; }
+    if (v == null || v === "") return s ? `<c r="${ref}" s="${s}"/>` : "";
+    if (typeof v === "number" && isFinite(v)) return `<c r="${ref}"${s ? ` s="${s}"` : ""}><v>${v}</v></c>`;
+    return `<c r="${ref}" t="inlineStr"${s ? ` s="${s}"` : ""}><is><t xml:space="preserve">${x(v)}</t></is></c>`;
+  };
+  const sheetXml = (sh) => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    (sh.freeze ? '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' : "") +
+    (sh.widths ? "<cols>" + sh.widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("") + "</cols>" : "") +
+    "<sheetData>" + sh.rows.map((r, ri) => `<row r="${ri + 1}">` + r.map((v, ci) => cell(v, col(ci) + (ri + 1))).join("") + "</row>").join("") + "</sheetData>" +
+    (sh.filter && sh.rows.length > 1 ? `<autoFilter ref="A1:${col(sh.rows[0].length - 1)}${sh.rows.length}"/>` : "") +
+    "</worksheet>";
+  const files = [
+    { name: "[Content_Types].xml", data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+      sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("") + "</Types>" },
+    { name: "_rels/.rels", data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>' },
+    { name: "xl/workbook.xml", data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>' +
+      sheets.map((s, i) => `<sheet name="${x(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("") + "</sheets></workbook>" },
+    { name: "xl/_rels/workbook.xml.rels", data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("") +
+      `<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>` },
+    { name: "xl/styles.xml", data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<numFmts count="2"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.00"/><numFmt numFmtId="165" formatCode="dd mmm yyyy hh:mm"/></numFmts>' +
+      '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>' +
+      '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
+      '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+      '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+      '<cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>' +
+      '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
+      '<xf numFmtId="164" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyNumberFormat="1"/></cellXfs>' +
+      '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>' },
+    ...sheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: sheetXml(s) }))
+  ];
+  return zip(files);
+}
+
+function reportWorkbook(shop, r, orders, s) {
+  const M = (v) => ({ v: v == null ? null : Number(v), s: "m" });
+  const D = (iso) => ({ v: iso ? Date.parse(iso) : null, s: "d" });
+  const B = (v) => ({ v, s: "b" });
+  const BM = (v) => ({ v, s: "bm" });
+  const summary = [
+    [B(r.title)], [r.range], [],
+    [B("Orders"), s.count], ["Cancelled", s.cancelled], ["From website", s.web],
+    [B("Sales total"), BM(s.total)], ["Items", M(s.items)], ["Discounts", M(-s.discount)], ["Delivery fees", M(s.delivery)],
+    [B("Paid"), BM(s.paid)], [B("Not paid yet"), BM(s.unpaid)], [],
+    [B("Product"), B("Qty"), B("Amount")], ...s.top.map((p) => [p.name, p.qty, M(p.amount)])
+  ];
+  const head = ["Order #", "Date & time", "Source", "Status", "Paid", "Payment", "Customer", "Phone", "Telegram", "Address", "Products", "Items", "Discount", "Delivery", "Total", "E-Invoice #", "Paid at", "Note"];
+  const ordersRows = [head.map(B), ...orders.map((o) => [
+    o.id, D(o.createdAt), o.source === "web" ? "Website" : "Telegram", (STATUS[o.status] || o.status).replace(/^\S+\s/, ""),
+    o.paid ? "Yes" : "No", PAY_LABEL[o.pay] || o.pay, o.name, o.phone, o.username ? "@" + o.username : o.customerId ? String(o.customerId) : "",
+    o.address, (o.lines || []).map((l) => `${lineName(l)} ×${l.qty}`).join("; "),
+    M(o.items), M(o.discount || 0), M(o.delivery), M(o.total),
+    o.invoiceNo ? String(o.invoiceNo).padStart(6, "0") : "", D(o.paidAt), o.note || ""
+  ])];
+  const itemHead = ["Order #", "Date & time", "Status", "Paid", "Product", "Options", "SKU", "Serial no. / origin", "Qty", "Unit price", "Normal price", "Line total"];
+  const itemRows = [itemHead.map(B)];
+  for (const o of orders) for (const l of o.lines || []) {
+    const p = (shop.products || []).find((x) => x.id === l.id);
+    itemRows.push([o.id, D(o.createdAt), (STATUS[o.status] || o.status).replace(/^\S+\s/, ""), o.paid ? "Yes" : "No", l.name,
+      l.opts ? Object.entries(l.opts).map(([k, v]) => `${k}: ${v}`).join(", ") : "", skuOf(p, l.opts), l.sn || "", l.qty, M(l.price), M(l.was || l.price), M(round2(l.price * l.qty))]);
+  }
+  return xlsx([
+    { name: "Summary", widths: [34, 10, 14], rows: summary },
+    { name: "Orders", widths: [9, 18, 10, 12, 6, 16, 20, 14, 16, 36, 50, 11, 10, 10, 11, 11, 18, 30], rows: ordersRows, freeze: true, filter: true },
+    { name: "Items", widths: [9, 18, 12, 6, 40, 24, 14, 24, 6, 11, 12, 11], rows: itemRows, freeze: true, filter: true }
+  ]);
+}
+
 function makeApp(env) {
   const BOT_TOKEN = env.BOT_TOKEN || "";
   const WEBAPP_URL = (env.WEBAPP_URL || "").replace(/\/?$/, "/");
@@ -264,6 +448,44 @@ function makeApp(env) {
       cursor = page.list_complete ? null : page.cursor;
     } while (cursor);
     return out.sort((a, b) => a.id - b.id);
+  }
+
+  async function ordersBetween(from, to) {
+    const out = [];
+    let cursor;
+    do {
+      const page = await KV.list({ prefix: "order:", cursor });
+      for (const k of page.keys) {
+        const o = await KV.get(k.name, "json");
+        const t = o && Date.parse(o.createdAt);
+        if (t >= from && t < to) out.push(o);
+      }
+      cursor = page.list_complete ? null : page.cursor;
+    } while (cursor);
+    return out.sort((a, b) => a.id - b.id);
+  }
+
+  // Sends the sales summary for a time range, with the Excel file when there are orders.
+  async function sendReport(chat, r) {
+    const shop = await loadShop();
+    const orders = await ordersBetween(r.from, r.to);
+    const s = summarize(orders);
+    await say(chat, reportText(shop, r, s));
+    if (!orders.length) return;
+    const form = new FormData();
+    form.append("chat_id", String(chat));
+    form.append("caption", `${r.title} (${orders.length} orders)`);
+    form.append("document", new Blob([reportWorkbook(shop, r, orders, s)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), r.file + ".xlsx");
+    const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendDocument`, { method: "POST", body: form });
+    const j = await res.json().catch(() => ({}));
+    if (!j.ok) throw new Error("sendDocument: " + (j.description || res.status));
+  }
+
+  // Called by the Cloudflare cron trigger every night at 10 PM Cambodia time.
+  async function dailyReport(now) {
+    const chat = String(env.REPORT_CHAT_ID || SELLER_CHAT_ID || "");
+    if (!chat) return console.log("Daily report: no REPORT_CHAT_ID or SELLER_CHAT_ID set");
+    await sendReport(chat, salesDay(now));
   }
 
   // Remember every staff copy of an order so all of them stay up to date.
@@ -368,6 +590,11 @@ function makeApp(env) {
         await putOrder(o);
       }
       return;
+    }
+    if (cmd === "/report" && (STAFF_CHATS.includes(String(chat)) || String(m.from && m.from.id) === SELLER_CHAT_ID)) {
+      const r = reportRange(text.split(/\s+/).slice(1).join(" "), Date.now());
+      if (!r) return say(chat, "📊 <b>Sales report</b>\n/report — today (since 10 PM yesterday)\n/report yesterday\n/report 2026-12-15 — that day\n/report month — this month so far\n/report lastmonth\n/report 2026-12 — that month");
+      return sendReport(chat, r);
     }
     if (m.chat.type !== "private") return;
     const shop = await loadShop();
@@ -642,10 +869,14 @@ function makeApp(env) {
     return { status: 200, data: { ok: true, id: o.id, total: o.total, pay: o.pay, deliveryPending: o.delivery == null, bank: o.pay === "transfer" ? bankText(shop, false) : "" } };
   }
 
-  return { api, onUpdate, onWebOrder, onMessage, onCallback };
+  return { api, onUpdate, onWebOrder, onMessage, onCallback, dailyReport, sendReport };
 }
 
 export default {
+  // Cron trigger (Cloudflare → np-shop-bot → Settings → Trigger events): "0 15 * * *" = 10 PM Cambodia time.
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(makeApp(env).dailyReport(event.scheduledTime || Date.now()).catch((e) => console.log("Daily report failed: " + e.message)));
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     const app = makeApp(env);
@@ -699,4 +930,4 @@ export default {
   }
 };
 
-export { buildOrder, makeApp, orderDate, orderText };
+export { buildOrder, makeApp, orderDate, orderText, reportRange, salesDay, summarize, reportWorkbook, reportText };
