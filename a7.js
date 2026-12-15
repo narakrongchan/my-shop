@@ -23,6 +23,7 @@ const slide = el("button", "bslide"); slide.type = "button";
 slide.setAttribute("aria-label", b.title || "Promotion");
 if (b.image){
 const img = el("img"); img.src = b.image; img.alt = b.title || "Promotion"; img.loading = i ? "lazy" : "eager";
+slide.classList.add("bpic");
 slide.appendChild(img);
 } else {
 slide.classList.add("btext");
