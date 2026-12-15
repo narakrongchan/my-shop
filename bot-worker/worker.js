@@ -5,6 +5,11 @@
 // or SELLER_CHAT_ID if that isn't set. Staff can also type /report in the order group or the seller chat.
 const STATUS = { new: "🆕 New", confirmed: "✅ Confirmed", shipped: "🚚 On the way", delivered: "📦 Delivered", cancelled: "❌ Cancelled" };
 const PAY_LABEL = { cod: "Cash on delivery", transfer: "Bank transfer", card: "Card in Telegram" };
+// Khmer wording for customers who ordered with the shop set to ខ្មែរ (order.lang === "km").
+const STATUS_KM = { new: "🆕 ថ្មី", confirmed: "✅ បានបញ្ជាក់", shipped: "🚚 កំពុងដឹកជញ្ជូន", delivered: "📦 បានប្រគល់ជូន", cancelled: "❌ បានលុបចោល" };
+const PAY_KM = { cod: "បង់ប្រាក់ពេលទទួលទំនិញ", transfer: "ផ្ទេរតាមធនាគារ", card: "កាតក្នុង Telegram" };
+const isKm = (o) => !!o && o.lang === "km";
+const tr = (o, en, km) => isKm(o) ? km : en;
 const WEB_LIMIT = 5;
 const WEB_WINDOW = 10 * 60;
 const LOG_MAX = 20;
@@ -39,19 +44,21 @@ function buildOrder(shop, raw, cardEnabled) {
     return { error: "Your order couldn't be read. Please open the shop and try again." };
   }
   if (!data || data.v !== 1 || !Array.isArray(data.items) || !data.items.length)
-    return { error: "Your cart was empty. Please add something and try again." };
+    return { error: data && data.lang === "km" ? "កន្ត្រករបស់អ្នកទទេ។ សូមបន្ថែមទំនិញ ហើយព្យាយាមម្តងទៀត។" : "Your cart was empty. Please add something and try again." };
+  const K = data.lang === "km";
+  const E = (en, km) => ({ error: K ? km : en });
   const lines = [];
   for (const it of data.items.slice(0, 50)) {
     const [id, qty, rawOpts] = Array.isArray(it) ? it : [];
     const p = shop.products.find((x) => x.id === id);
-    if (!p) return { error: "One of the products is no longer available. Please open the shop again." };
-    if (!p.inStock) return { error: `Sorry, ${p.name} just sold out. Please remove it and order again.` };
-    if (!Number.isInteger(qty) || qty < 1 || qty > 99) return { error: "A quantity in your order wasn't valid. Please try again." };
+    if (!p) return E("One of the products is no longer available. Please open the shop again.", "ទំនិញមួយមិនមានលក់ទៀតទេ។ សូមបើកហាងម្តងទៀត។");
+    if (!p.inStock) return E(`Sorry, ${p.name} just sold out. Please remove it and order again.`, `សូមអភ័យទោស ${p.name} ទើបតែអស់ពីស្តុក។ សូមដកវាចេញ ហើយកម្មង់ម្តងទៀត។`);
+    if (!Number.isInteger(qty) || qty < 1 || qty > 99) return E("A quantity in your order wasn't valid. Please try again.", "ចំនួនទំនិញក្នុងការកម្មង់មិនត្រឹមត្រូវ។ សូមព្យាយាមម្តងទៀត។");
     const opts = {};
     const given = rawOpts && typeof rawOpts === "object" ? rawOpts : {};
     for (const [k, choices] of Object.entries(p.options || {})) {
       if (!Array.isArray(choices) || !choices.length) continue;
-      if (!choices.includes(given[k])) return { error: `Please choose a ${k.toLowerCase()} for ${p.name} and order again.` };
+      if (!choices.includes(given[k])) return E(`Please choose a ${k.toLowerCase()} for ${p.name} and order again.`, `សូមជ្រើសរើស ${k} សម្រាប់ ${p.name} ហើយកម្មង់ម្តងទៀត។`);
       opts[k] = given[k];
     }
     const sale = typeof p.discountPrice === "number" && p.discountPrice > 0 && p.discountPrice < p.price;
@@ -66,7 +73,7 @@ function buildOrder(shop, raw, cardEnabled) {
   }
   const str = (v, max) => typeof v === "string" ? v.trim().slice(0, max) : "";
   const name = str(data.name, 80), phone = str(data.phone, 30), address = str(data.address, 300);
-  if (!name || !phone || !address) return { error: "Your name, phone number and address are needed to deliver the order." };
+  if (!name || !phone || !address) return E("Your name, phone number and address are needed to deliver the order.", "យើងត្រូវការឈ្មោះ លេខទូរស័ព្ទ និងអាសយដ្ឋានរបស់អ្នក ដើម្បីដឹកជញ្ជូន។");
   let pay = ["cod", "transfer", "card"].includes(data.pay) ? data.pay : "cod";
   if (pay === "card" && !cardEnabled) pay = "cod";
   const items = lines.reduce((s, l) => s + l.price * l.qty, 0);
@@ -89,7 +96,8 @@ function buildOrder(shop, raw, cardEnabled) {
     total: round2(items + (delivery || 0)),
     currency: shop.currency || "USD",
     status: "new",
-    paid: false
+    paid: false,
+    ...K ? { lang: "km" } : {}
   } };
 }
 
@@ -98,6 +106,15 @@ function orderText(shop, o, forSeller) {
     (forSeller && l.sn ? `\n   🔢 <i>S/N: ${esc(l.sn)}</i>` : "")).join("\n");
   const pending = o.delivery == null;
   const when = orderDate(shop, o.createdAt);
+  if (!forSeller && isKm(o)) {
+    return `<b>ការកម្មង់ #${o.id}</b> · ${STATUS_KM[o.status]}${o.paid ? " · 💳 បានបង់ប្រាក់" : ""}\n` +
+      (when ? `🕒 ${when}\n` : "") +
+      `\n${rows}\n` +
+      (o.discount ? `បញ្ចុះតម្លៃ — −${money(shop, o.discount)}\n` : "") +
+      (pending ? `ថ្លៃដឹកជញ្ជូន — <i>នឹងបញ្ជាក់ជូន (អាស្រ័យលើទីតាំង)</i>\n<b>សរុប — ${money(shop, o.total)} + ថ្លៃដឹកជញ្ជូន</b>\n`
+        : `ថ្លៃដឹកជញ្ជូន — ${money(shop, o.delivery)}\n<b>សរុប — ${money(shop, o.total)}</b>\n`) +
+      `\nការបង់ប្រាក់៖ ${PAY_KM[o.pay]}\nដឹកជូន៖ ${esc(o.name)}, ${esc(o.address)}`;
+  }
   let t = `<b>Order #${o.id}</b> · ${STATUS[o.status]}${o.paid ? " · 💳 Paid" : ""}\n` +
     (when ? `🕒 ${when}\n` : "") +
     `\n${rows}\n` +
@@ -107,6 +124,7 @@ function orderText(shop, o, forSeller) {
     `\nPayment: ${PAY_LABEL[o.pay]}\n`;
   if (forSeller) {
     t += `\n👤 ${esc(o.name)}\n📞 ${esc(o.phone)}\n`;
+    if (isKm(o)) t += `🇰🇭 Customer uses Khmer (bot replies to them in Khmer)\n`;
     if (o.email) t += `✉️ ${esc(o.email)}\n`;
     t += `🏠 ${esc(o.address)}\n`;
     if (o.loc) t += `📍 <a href="${mapLink(o.loc)}">Open map (${esc(o.loc.label)})</a>\n`;
@@ -121,6 +139,11 @@ function orderText(shop, o, forSeller) {
     t += `Deliver to: ${esc(o.name)}, ${esc(o.address)}`;
   }
   return t;
+}
+
+function payAsk(shop, o, details) {
+  return tr(o, `🏦 Please transfer <b>${money(shop, o.total)}</b> to:\n${details}\n\nAdd <b>#${o.id}</b> as the reference, then send a photo of the receipt here.`,
+    `🏦 សូមផ្ទេរប្រាក់ <b>${money(shop, o.total)}</b> ទៅ៖\n${details}\n\nសូមសរសេរ <b>#${o.id}</b> ក្នុងចំណាំ (reference) រួចផ្ញើរូបថតបង្កាន់ដៃមកទីនេះ។`);
 }
 
 function sellerButtons(o) {
@@ -533,7 +556,7 @@ function makeApp(env) {
       o.paidAt = new Date().toISOString();
       addLog(o, "💳 Paid by card", "Customer");
       await putOrder(o);
-      await say(chat, `💳 Payment received for order #${o.id}. Thank you! We're preparing it now.`);
+      await say(chat, tr(o, `💳 Payment received for order #${o.id}. Thank you! We're preparing it now.`, `💳 យើងបានទទួលការបង់ប្រាក់សម្រាប់ការកម្មង់ #${o.id}។ អរគុណ! យើងកំពុងរៀបចំទំនិញឥឡូវនេះ។`));
       await refreshStaff(shop2, o, null);
       await sendInvoiceToCustomer(shop2, o, "card");
       return;
@@ -607,9 +630,9 @@ function makeApp(env) {
         await say(c, `🧾 Receipt from ${who}${about}:`);
         await api("forwardMessage", { chat_id: c, from_chat_id: chat, message_id: m.message_id });
       });
-      return say(chat, "🧾 Thanks! We got your receipt and will confirm your order soon.");
+      return say(chat, tr(last, "🧾 Thanks! We got your receipt and will confirm your order soon.", "🧾 អរគុណ! យើងបានទទួលបង្កាន់ដៃរបស់អ្នក ហើយនឹងបញ្ជាក់ការកម្មង់ឆាប់ៗនេះ។"));
     }
-    return say(chat, `👋 Welcome to <b>${esc(shop.shopName)}</b>!\nTap <b>🛍 Open shop</b> below to browse and order.`, { reply_markup: shopKeyboard() });
+    return say(chat, `👋 សូមស្វាគមន៍មកកាន់ <b>${esc(shop.shopName)}</b>!\nចុច <b>🛍 Open shop</b> ខាងក្រោម ដើម្បីមើល និងកម្មង់ទំនិញ។\n\n👋 Welcome to <b>${esc(shop.shopName)}</b>!\nTap <b>🛍 Open shop</b> below to browse and order.`, { reply_markup: shopKeyboard() });
   }
 
   async function onOrder(m, shop) {
@@ -619,15 +642,15 @@ function makeApp(env) {
     const o = { id: await newOrderId(), ...res.order, source: "telegram", customerId: chat, username: m.from && m.from.username || "", createdAt: new Date().toISOString() };
     await putOrder(o);
     await KV.put("cust:" + chat, String(o.id));
-    await say(chat, "🎉 Thanks! We got your order.\n\n" + orderText(shop, o, false), { reply_markup: shopKeyboard() });
+    await say(chat, tr(o, "🎉 Thanks! We got your order.", "🎉 អរគុណ! យើងបានទទួលការកម្មង់របស់អ្នកហើយ។") + "\n\n" + orderText(shop, o, false), { reply_markup: shopKeyboard() });
     if (o.delivery == null) {
-      await say(chat, `🚚 We'll check your location and message you the delivery fee and final total for order <b>#${o.id}</b> shortly.`);
+      await say(chat, tr(o, `🚚 We'll check your location and message you the delivery fee and final total for order <b>#${o.id}</b> shortly.`, `🚚 យើងនឹងពិនិត្យទីតាំងរបស់អ្នក ហើយផ្ញើថ្លៃដឹកជញ្ជូន និងតម្លៃសរុបសម្រាប់ការកម្មង់ <b>#${o.id}</b> ឆាប់ៗនេះ។`));
     } else if (o.pay === "card") {
       await sendCardInvoice(shop, o);
     } else if (o.pay === "transfer") {
       const details = bankText(shop);
-      await say(chat, details ? `🏦 Please transfer <b>${money(shop, o.total)}</b> to:\n${details}\n\nAdd <b>#${o.id}</b> as the reference, then send a photo of the receipt here.`
-        : `🏦 We'll send you the bank details for <b>${money(shop, o.total)}</b> shortly.`);
+      await say(chat, details ? payAsk(shop, o, details)
+        : tr(o, `🏦 We'll send you the bank details for <b>${money(shop, o.total)}</b> shortly.`, `🏦 យើងនឹងផ្ញើព័ត៌មានគណនីធនាគារសម្រាប់ <b>${money(shop, o.total)}</b> ឆាប់ៗនេះ។`));
     }
     await postToStaff(shop, o, "🛒 <b>New order!</b>");
   }
@@ -635,10 +658,10 @@ function makeApp(env) {
   async function sendCardInvoice(shop, o) {
     const minor = (n) => Math.round(n * 100);
     const prices = o.lines.map((l) => ({ label: `${lineName(l)} × ${l.qty}`.slice(0, 64), amount: minor(l.price * l.qty) }));
-    if (o.delivery) prices.push({ label: "Delivery", amount: minor(o.delivery) });
+    if (o.delivery) prices.push({ label: tr(o, "Delivery", "ថ្លៃដឹកជញ្ជូន"), amount: minor(o.delivery) });
     await api("sendInvoice", {
       chat_id: o.customerId,
-      title: `Order #${o.id}`,
+      title: tr(o, `Order #${o.id}`, `ការកម្មង់ #${o.id}`),
       description: `${shop.shopName} — ${o.lines.length} item(s)`.slice(0, 255),
       payload: String(o.id),
       provider_token: CARD,
@@ -655,10 +678,11 @@ function makeApp(env) {
     await putOrder(o);
     await refreshStaff(shop, o, where);
     if (o.customerId) {
-      let t = `🚚 Delivery fee for order <b>#${o.id}</b>: <b>${o.delivery ? money(shop, o.delivery) : "free"}</b>\nYour total is <b>${money(shop, o.total)}</b>.`;
+      let t = tr(o, `🚚 Delivery fee for order <b>#${o.id}</b>: <b>${o.delivery ? money(shop, o.delivery) : "free"}</b>\nYour total is <b>${money(shop, o.total)}</b>.`,
+        `🚚 ថ្លៃដឹកជញ្ជូនសម្រាប់ការកម្មង់ <b>#${o.id}</b>៖ <b>${o.delivery ? money(shop, o.delivery) : "ឥតគិតថ្លៃ"}</b>\nតម្លៃសរុបរបស់អ្នកគឺ <b>${money(shop, o.total)}</b>។`);
       if (o.pay === "transfer" && !o.paid) {
         const details = bankText(shop);
-        if (details) t += `\n\n🏦 Please transfer <b>${money(shop, o.total)}</b> to:\n${details}\n\nAdd <b>#${o.id}</b> as the reference, then send a photo of the receipt here.`;
+        if (details) t += "\n\n" + payAsk(shop, o, details);
       }
       await say(o.customerId, t).catch(() => {});
       if (o.pay === "card" && !o.paid && first) await sendCardInvoice(shop, o).catch(() => {});
@@ -677,11 +701,13 @@ function makeApp(env) {
     await refreshStaff(shop, o, where);
     if (o.customerId) {
       const pending = o.delivery == null;
-      let t = o.discount ? `🏷 Good news! A discount of <b>${money(shop, o.discount)}</b> was applied to order <b>#${o.id}</b>.\nYour new total is <b>${money(shop, o.total)}</b>${pending ? " + delivery" : ""}.`
+      let t = isKm(o) ? (o.discount ? `🏷 ដំណឹងល្អ! ការកម្មង់ <b>#${o.id}</b> ទទួលបានការបញ្ចុះតម្លៃ <b>${money(shop, o.discount)}</b>។\nតម្លៃសរុបថ្មីគឺ <b>${money(shop, o.total)}</b>${pending ? " + ថ្លៃដឹកជញ្ជូន" : ""}។`
+          : `🏷 ការបញ្ចុះតម្លៃលើការកម្មង់ <b>#${o.id}</b> ត្រូវបានដកចេញ។ តម្លៃសរុបគឺ <b>${money(shop, o.total)}</b>${pending ? " + ថ្លៃដឹកជញ្ជូន" : ""}។`)
+        : o.discount ? `🏷 Good news! A discount of <b>${money(shop, o.discount)}</b> was applied to order <b>#${o.id}</b>.\nYour new total is <b>${money(shop, o.total)}</b>${pending ? " + delivery" : ""}.`
         : `🏷 The discount on order <b>#${o.id}</b> was removed. Your total is <b>${money(shop, o.total)}</b>${pending ? " + delivery" : ""}.`;
       if (o.pay === "transfer" && !pending) {
         const details = bankText(shop);
-        if (details) t += `\n\n🏦 Please transfer <b>${money(shop, o.total)}</b> to:\n${details}\n\nAdd <b>#${o.id}</b> as the reference, then send a photo of the receipt here.`;
+        if (details) t += "\n\n" + payAsk(shop, o, details);
       }
       await say(o.customerId, t).catch(() => {});
       return `Customer told: total ${money(shop, o.total)}`;
@@ -704,6 +730,7 @@ function makeApp(env) {
     const no = String(o.invoiceNo).padStart(6, "0");
     const url = invoiceUrl(shop, o, WEBAPP_URL);
     const extra = url.length <= 2e3 ? { reply_markup: { inline_keyboard: [[{ text: "🧾 View E-Invoice", url }]] } } : {};
+    const extraCust = url.length <= 2e3 ? { reply_markup: { inline_keyboard: [[{ text: tr(o, "🧾 View E-Invoice", "🧾 មើលវិក្កយបត្រ (E-Invoice)"), url }]] } } : {};
     const state = o.paid ? "PAID" : "UNPAID";
     const head = {
       confirm: `✅ Your order <b>#${o.id}</b> is confirmed. We're preparing it now.`,
@@ -711,9 +738,18 @@ function makeApp(env) {
       card: `💳 Thank you for your card payment for order <b>#${o.id}</b>.`,
       update: `🧾 Your E-Invoice for order <b>#${o.id}</b> was updated.`
     }[why] || "";
+    const headKm = {
+      confirm: `✅ ការកម្មង់ <b>#${o.id}</b> របស់អ្នកត្រូវបានបញ្ជាក់។ យើងកំពុងរៀបចំទំនិញឥឡូវនេះ។`,
+      paid: `💳 យើងបានទទួលការបង់ប្រាក់សម្រាប់ការកម្មង់ <b>#${o.id}</b>។ អរគុណ!`,
+      card: `💳 អរគុណសម្រាប់ការបង់ប្រាក់តាមកាតសម្រាប់ការកម្មង់ <b>#${o.id}</b>។`,
+      update: `🧾 វិក្កយបត្រ (E-Invoice) សម្រាប់ការកម្មង់ <b>#${o.id}</b> ត្រូវបានកែប្រែ។`
+    }[why] || "";
+    const custText = isKm(o)
+      ? `${headKm}\n\n🧾 <b>វិក្កយបត្រ #${no}</b> — សរុប <b>${money(shop, o.total)}</b> · ${o.paid ? "បានបង់ប្រាក់ (PAID)" : "មិនទាន់បង់ (UNPAID)"}\nចុចខាងក្រោម ដើម្បីមើល ឬរក្សាទុកវិក្កយបត្រ។`
+      : `${head}\n\n🧾 <b>E-Invoice #${no}</b> — Total <b>${money(shop, o.total)}</b> · ${state}\nTap below to view or save your invoice.`;
     let sentToCustomer = false;
     if (o.customerId) {
-      sentToCustomer = await say(o.customerId, `${head}\n\n🧾 <b>E-Invoice #${no}</b> — Total <b>${money(shop, o.total)}</b> · ${state}\nTap below to view or save your invoice.`, extra).then(() => true, () => false);
+      sentToCustomer = await say(o.customerId, custText, extraCust).then(() => true, () => false);
     }
     const staffNote = sentToCustomer ? "was sent to the customer ✅"
       : o.customerId ? "could not be sent (customer blocked the bot?) — please forward it"
@@ -838,7 +874,13 @@ function makeApp(env) {
       delivered: `📦 Your order #${o.id} was delivered. Enjoy, and thanks for shopping with us!`,
       cancelled: `❌ Your order #${o.id} was cancelled. Message us here if you have questions.`
     }[st];
-    if (msg && o.customerId) await say(o.customerId, msg).catch(() => {});
+    const msgKm = {
+      confirmed: `✅ ការកម្មង់ #${o.id} របស់អ្នកត្រូវបានបញ្ជាក់។ យើងកំពុងរៀបចំទំនិញឥឡូវនេះ។`,
+      shipped: `🚚 ការកម្មង់ #${o.id} របស់អ្នកកំពុងដឹកជញ្ជូនមក!`,
+      delivered: `📦 ការកម្មង់ #${o.id} របស់អ្នកបានប្រគល់ជូនហើយ។ អរគុណដែលបានទិញទំនិញជាមួយយើង!`,
+      cancelled: `❌ ការកម្មង់ #${o.id} របស់អ្នកត្រូវបានលុបចោល។ សូមផ្ញើសារមកទីនេះ ប្រសិនបើមានសំណួរ។`
+    }[st];
+    if (msg && o.customerId) await say(o.customerId, isKm(o) ? msgKm : msg).catch(() => {});
   }
 
   async function onPreCheckout(q) {
