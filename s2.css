@@ -43,3 +43,9 @@ input:focus,textarea:focus,select:focus{border-color:var(--brandc)}
 .fmain{flex:1;border:0;border-radius:999px;padding:0 20px;min-height:46px;background:var(--brandc);color:var(--brand-ink);font-weight:700;font-size:15.5px}
 .toast{position:fixed;left:50%;bottom:calc(76px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:7;max-width:calc(100% - 32px);padding:10px 16px;border-radius:999px;background:var(--fg);color:var(--bg);font-size:14px;font-weight:600;box-shadow:0 4px 14px rgba(0,0,0,.2)}
 .toast.act{cursor:pointer}
+/* Keep the main product picture a sensible size on wide screens (website view) */
+.slide{max-height:min(55vh,420px)}
+@media (min-width:700px){
+  #product{max-width:720px;margin:0 auto}
+  .gallery{margin:-12px 0 0;border-radius:14px;overflow:hidden}
+}

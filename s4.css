@@ -13,3 +13,5 @@
 .bdots{display:flex;justify-content:center;gap:6px;margin-top:8px}
 .bdot{width:6px;height:6px;border-radius:3px;background:color-mix(in srgb,var(--muted) 45%,transparent);transition:width .2s}
 .bdot.on{width:18px;background:var(--brandc)}
+/* Website view: keep the promotion poster from filling the whole screen */
+@media (min-width:700px){.banners{max-width:680px;margin:0 auto 14px}}
