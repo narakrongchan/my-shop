@@ -23,11 +23,8 @@ const slide = el("button", "bslide"); slide.type = "button";
 slide.setAttribute("aria-label", b.title || "Promotion");
 if (b.image){
 const img = el("img"); img.src = b.image; img.alt = b.title || "Promotion"; img.loading = i ? "lazy" : "eager";
-if (b.imageMobile){
-const pic = el("picture"), src = document.createElement("source");
-src.media = "(max-width: 699px)"; src.srcset = b.imageMobile;
-pic.append(src, img); slide.appendChild(pic);
-} else slide.appendChild(img);
+slide.classList.add("bpic");
+slide.appendChild(img);
 } else {
 slide.classList.add("btext");
 slide.style.setProperty("--bc", b.color || "var(--brandc)");
