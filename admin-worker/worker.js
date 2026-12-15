@@ -1,5 +1,6 @@
 // NP-Shop admin service (Cloudflare Worker "np-shop-admin").
-// Saves product photos into the GitHub repo that hosts np-shop-kh.com.
+// Saves product photos, categories and promotion banners into the GitHub repo
+// that hosts np-shop-kh.com.
 // Secrets (Cloudflare → Worker → Settings → Variables and Secrets):
 //   ADMIN_PASSWORD  password your team types on np-shop-kh.com/admin
 //   GITHUB_TOKEN    fine-grained GitHub token, repo my-shop, Contents: read & write
@@ -60,6 +61,55 @@ async function updateProducts(env, message, change) {
   }
 }
 
+const clean = (v, max) => String(v == null ? "" : v).replace(/[\u0000-\u001f]/g, " ").trim().slice(0, max || 80);
+const okImagePath = (v, folder) => typeof v === "string" && new RegExp("^images/" + folder + "/[a-z0-9-]+\\.(jpg|png|webp)$").test(v) ? v : "";
+
+// Check and tidy the category list sent by the admin page.
+function cleanCategories(list) {
+  if (!Array.isArray(list)) throw new Error("Bad category list");
+  const seen = new Set();
+  return list.map(c => {
+    const name = clean(c && c.name);
+    if (!name) throw new Error("Every category needs a name");
+    if (seen.has(name.toLowerCase())) throw new Error("Two categories are called " + name);
+    seen.add(name.toLowerCase());
+    const subSeen = new Set(), subs = [], subImages = {};
+    for (const s of Array.isArray(c.subcategories) ? c.subcategories : []) {
+      const n = clean(s);
+      if (!n) throw new Error("A subcategory in " + name + " has no name");
+      if (subSeen.has(n.toLowerCase())) throw new Error("Two subcategories in " + name + " are called " + n);
+      subSeen.add(n.toLowerCase()); subs.push(n);
+      const img = okImagePath(c.subImages && c.subImages[s], "categories");
+      if (img) subImages[n] = img;
+    }
+    const out = { name };
+    const img = okImagePath(c.image, "categories");
+    if (img) out.image = img;
+    out.subcategories = subs;
+    if (Object.keys(subImages).length) out.subImages = subImages;
+    return out;
+  });
+}
+
+// Check and tidy the banner list sent by the admin page. Unknown old fields
+// (emoji, colour, badge) are kept so the old text banners still look the same.
+function cleanBanners(list, products) {
+  if (!Array.isArray(list)) throw new Error("Bad banner list");
+  return list.slice(0, 20).map(b => {
+    const out = {};
+    for (const k of ["title", "text", "badge", "button"]) { const v = clean(b[k], 120); if (v) out[k] = v; }
+    const emoji = clean(b.emoji, 8); if (emoji) out.emoji = emoji;
+    if (/^#[0-9a-f]{3,8}$/i.test(b.color || "")) out.color = b.color;
+    const img = okImagePath(b.image, "banners"); if (img) out.image = img;
+    if (b.product && products.some(p => p.id === b.product)) out.product = b.product;
+    else if (b.category) out.category = clean(b.category);
+    else if (/^https:\/\/[^\s"]+$/.test(b.link || "")) out.link = b.link.slice(0, 300);
+    for (const k of ["from", "until"]) if (/^\d{4}-\d{2}-\d{2}$/.test(b[k] || "")) out[k] = b[k];
+    if (!out.image && !out.title) throw new Error("Every banner needs a picture or a title");
+    return out;
+  });
+}
+
 const findProduct = (data, id) => {
   const p = (data.products || []).find(x => x.id === id);
   if (!p) throw new Error("Product not found: " + id);
@@ -81,7 +131,78 @@ export default {
 
       if (request.method === "GET" && url.pathname === "/products") {
         const { data } = await readProducts(env);
-        return json({ products: data.products.map(p => ({ id: p.id, name: p.name, brand: p.brand, category: p.category, images: p.images || [] })) }, 200, origin);
+        return json({
+          products: data.products.map(p => ({ id: p.id, name: p.name, brand: p.brand, category: p.category, subcategory: p.subcategory || "", images: p.images || [] })),
+          categories: (data.categories || []).map(c => typeof c === "string" ? { name: c, subcategories: [] } : c),
+          banners: data.banners || [],
+        }, 200, origin);
+      }
+
+      // Upload a category or banner picture. Returns its path; the picture is
+      // used once the category or banner list is saved.
+      if (request.method === "POST" && url.pathname === "/upload") {
+        const body = await request.json();
+        const folder = body.folder === "banners" ? "banners" : body.folder === "categories" ? "categories" : "";
+        const m = /^data:image\/(jpeg|png|webp);base64,(.+)$/.exec(body.image || "");
+        if (!folder || !m) return json({ error: "Bad request" }, 400, origin);
+        if (m[2].length * 0.75 > MAX_BYTES) return json({ error: "Picture is too large (max 3 MB)" }, 400, origin);
+        const ext = m[1] === "jpeg" ? "jpg" : m[1];
+        const path = "images/" + folder + "/" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) + "." + ext;
+        await gh(env, "/contents/" + path, { method: "PUT", body: JSON.stringify({ message: "Admin: " + folder.slice(0, -1) + " picture", branch: BRANCH, content: m[2] }) });
+        return json({ ok: true, path }, 200, origin);
+      }
+
+      // Save the whole category list. "renames" moves products (and banners)
+      // from an old category / subcategory name to the new one.
+      if (request.method === "POST" && url.pathname === "/categories") {
+        const body = await request.json();
+        const cats = cleanCategories(body.categories);
+        const renames = Array.isArray(body.renames) ? body.renames : [];
+        const result = await updateProducts(env, "Admin: update categories", d => {
+          for (const r of renames) {
+            const from = clean(r.from), to = clean(r.to), cat = clean(r.category);
+            if (!from || !to) continue;
+            for (const p of d.products) {
+              if (r.type === "category" && p.category === from) p.category = to;
+              if (r.type === "subcategory" && p.category === cat && p.subcategory === from) p.subcategory = to;
+            }
+            if (r.type === "category") for (const b of d.banners || []) if (b.category === from) b.category = to;
+          }
+          const names = new Map(cats.map(c => [c.name, c.subcategories]));
+          const lost = d.products.filter(p => p.category && !names.has(p.category));
+          if (lost.length) throw new Error(lost.length + " product(s) still use the category \"" + lost[0].category + "\". Move them to another category first.");
+          const lostSub = d.products.filter(p => p.subcategory && !names.get(p.category).includes(p.subcategory));
+          if (lostSub.length) throw new Error(lostSub.length + " product(s) still use the subcategory \"" + lostSub[0].subcategory + "\". Move them first.");
+          d.categories = cats;
+          return { categories: cats, products: d.products.map(p => ({ id: p.id, category: p.category, subcategory: p.subcategory || "" })) };
+        });
+        return json({ ok: true, ...result }, 200, origin);
+      }
+
+      // Move one product to another category / subcategory.
+      if (request.method === "POST" && url.pathname === "/product/category") {
+        const body = await request.json();
+        const id = String(body.id || ""), cat = clean(body.category), sub = clean(body.subcategory);
+        const p = await updateProducts(env, "Admin: change category", d => {
+          const c = (d.categories || []).find(x => (x.name || x) === cat);
+          if (!c) throw new Error("Unknown category: " + cat);
+          if (sub && !(c.subcategories || []).includes(sub)) throw new Error("Unknown subcategory: " + sub);
+          const p = findProduct(d, id);
+          p.category = cat;
+          if (sub) p.subcategory = sub; else delete p.subcategory;
+          return { category: p.category, subcategory: p.subcategory || "" };
+        });
+        return json({ ok: true, ...p }, 200, origin);
+      }
+
+      // Save the whole banner list (order = order in the shop).
+      if (request.method === "POST" && url.pathname === "/banners") {
+        const body = await request.json();
+        const banners = await updateProducts(env, "Admin: update promotion banners", d => {
+          d.banners = cleanBanners(body.banners, d.products);
+          return d.banners;
+        });
+        return json({ ok: true, banners }, 200, origin);
       }
 
       if (request.method === "POST" && url.pathname === "/photo") {

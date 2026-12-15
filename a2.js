@@ -5,6 +5,8 @@ const subsOf = name => {
 const c = (shop.categories || []).find(c => catName(c) === name);
 return c && Array.isArray(c.subcategories) ? c.subcategories : [];
 };
+const catObj = name => (shop.categories || []).find(c => typeof c === "object" && c.name === name) || {};
+const subImage = (cat, name) => (catObj(cat).subImages || {})[name] || "";
 const brandsOf = () => shop.brands && shop.brands.length ? shop.brands.map(b => typeof b === "string" ? b : b.name)
 : [...new Set(shop.products.map(p => p.brand).filter(Boolean))].sort();
 
@@ -21,7 +23,11 @@ box.appendChild(b);
 function renderChips(){
 const specials = [...(shop.products.some(onSale) ? [SALE] : []), ...(shop.products.some(isUsed) ? [USED] : [])];
 chipRow($("chips"), [...specials, ...(shop.categories || []).map(catName)], cat, "All", v => { cat = v; sub = "All"; renderChips(); renderGrid(); });
-[...$("chips").children].forEach(b => { if (b.textContent === SALE) b.classList.add("sale"); if (b.textContent === USED) b.classList.add("used"); });
+[...$("chips").children].forEach(b => {
+if (b.textContent === SALE) b.classList.add("sale"); if (b.textContent === USED) b.classList.add("used");
+const ci = catObj(b.textContent).image;
+if (ci){ const im = el("img", "cicon"); im.src = ci; im.alt = ""; im.onerror = () => im.remove(); b.prepend(im); }
+});
 let sb = $("subchips");
 if (!sb){ sb = el("div", "chips sub"); sb.id = "subchips"; $("chips").after(sb); }
 const subs = cat === "All" ? [] : subsOf(cat);
@@ -91,7 +97,7 @@ const list = v === "All" ? inCat : inCat.filter(p => p.subcategory === v);
 const b = el("button", "stile"); b.type = "button";
 b.setAttribute("aria-pressed", String(v === sub));
 const pic = el("span", "spic");
-const src = list.map(p => photos(p)[0]).find(Boolean);
+const src = (v !== "All" && subImage(cat, v)) || list.map(p => photos(p)[0]).find(Boolean);
 if (v === "All") pic.textContent = "▦";
 else if (src){ const im = el("img"); im.src = src; im.alt = ""; im.loading = "lazy"; pic.appendChild(im); }
 else pic.textContent = (list[0] && list[0].emoji) || "•";
