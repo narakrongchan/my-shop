@@ -35,6 +35,7 @@ th.q,td.q{text-align:center;width:36px}
 .item td{padding:2px 0}
 .iname{padding-top:8px!important;word-break:break-word;font-weight:700;font-size:13px}
 .pn{display:block;font-size:11px;font-weight:400;color:var(--muted)}
+.sn{display:block;font-size:11.5px;font-weight:600;color:#111;margin-top:1px;word-break:break-word}
 .sep td{padding:0}.sep hr{border:0;border-top:2px dashed var(--line);margin:6px 0 0}
 .sum{display:flex;justify-content:space-between;font-size:13px;padding:3px 0}
 .sum.disc > span:last-child{color:#c62828;font-weight:600}
@@ -55,7 +56,7 @@ th.q,td.q{text-align:center;width:36px}
 <script>
 /* Invoice data travels in the URL hash (base64url JSON), so it never reaches a server.
    Shape: { n:"000001", t:"2026-11-20T21:54:00+07:00", name, phone, addr,
-            items:[[name, partNumber, price, qty, salePrice?]], disc?:number (extra discount $),
+            items:[[name, partNumber, price, qty, salePrice?|null, serialOrOrigin?]], disc?:number (extra discount $),
             fee:number|null, pay:"transfer"|"cod", paid:true } */
 const SHOP = { name: "NP-Shop", desc: "Survey equipment & Garmin watches", phone: "+855 17 303 337 · +855 12 859 788" };
 const app = document.getElementById("app");
@@ -97,11 +98,12 @@ if (!d || !Array.isArray(d.items)){
   const tb = h("tbody"); const sepRow = () => { const s = h("tr", "sep"), c = h("td"); c.colSpan = 4; c.appendChild(h("hr")); s.appendChild(c); return s; };
   tb.appendChild(sepRow());
   let sub = 0, itemDisc = 0;
-  d.items.forEach(([name, pn, rate, qty, sale], i) => {
+  d.items.forEach(([name, pn, rate, qty, sale, sn], i) => {
     const amt = Number(rate) * Number(qty); sub += amt;
     if (typeof sale === "number" && sale < rate) itemDisc += (rate - sale) * Number(qty);
     const a = h("tr", "item"), nc = h("td", "iname"); nc.colSpan = 4; nc.textContent = (i + 1) + "." + name;
     if (pn) nc.appendChild(h("span", "pn", "P/N " + pn));
+    if (sn){ const x = h("span", "sn"); x.append(document.createTextNode("S/N "), h("span", "kmi", "(លេខស៊េរី)"), document.createTextNode(": " + sn)); nc.appendChild(x); }
     a.appendChild(nc); tb.appendChild(a);
     const b = h("tr", "item"); b.append(h("td"), h("td", "n", fmt(rate)), h("td", "q", String(qty)), h("td", "n", fmt(amt)));
     tb.appendChild(b); tb.appendChild(sepRow());
