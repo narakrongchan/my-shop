@@ -14,20 +14,32 @@ return out;
 function shelf(title, list, total, go, cls){
 const sec = el("section", "shelf" + (cls ? " " + cls : ""));
 const head = el("div", "shelfhead");
-head.appendChild(el("h2", "shelftitle", title));
+const tb = el("div", "shelftb");
+tb.appendChild(el("h2", "shelftitle", title));
+if (cls === "deals") tb.appendChild(el("div", "shelfsub", "Limited-time prices · while stock lasts"));
+head.appendChild(tb);
+const nav = el("div", "shelfnav");
+head.appendChild(nav);
 if (go){
 const more = el("button", "seeall", "See all ›"); more.type = "button";
 more.onclick = () => { go(); window.scrollTo({ top: 0, behavior: "smooth" }); };
-head.appendChild(more);
+nav.appendChild(more);
 }
 sec.appendChild(head);
 const row = el("div", "shelfrow");
 for (const [t, d] of [["‹", -1], ["›", 1]]){
 const a = el("button", "shelfarrow", t); a.type = "button"; a.setAttribute("aria-label", d < 0 ? "Scroll left" : "Scroll right");
 a.onclick = () => row.scrollBy({ left: d * row.clientWidth * 0.9, behavior: "smooth" });
-head.insertBefore(a, head.children[1] || null);
+nav.insertBefore(a, nav.querySelector(".seeall"));
 }
-list.forEach(p => row.appendChild(cardFor(p)));
+list.forEach(p => {
+const c = cardFor(p);
+if (cls === "deals" && onSale(p)){
+const save = el("div", "savetag", "Save " + money(p.price - p.discountPrice));
+const info = c.querySelector(".info"); if (info) info.appendChild(save);
+}
+row.appendChild(c);
+});
 sec.appendChild(row);
 return sec;
 }
@@ -36,6 +48,7 @@ renderGrid = function(){
 const grid = $("grid");
 const home = !showAll && cat === "All" && sub === "All" && brand === "All";
 grid.classList.toggle("home", home);
+syncBrands();
 if (!home) return baseGrid12();
 grid.textContent = "";
 const live = shop.products.filter(p => p.inStock !== false && p.price > 0);
@@ -56,3 +69,18 @@ grid.appendChild(all);
 // Picking "All" again from the chips brings the shop window back.
 const baseChips12 = renderChips;
 renderChips = function(){ showAll = false; baseChips12(); };
+
+// Brands stay hidden on the home page. After a category is picked, only that category's brands show.
+function syncBrands(){
+const sec = $("brandSec"); if (!sec) return;
+const inCat = shop.products.filter(p => cat === "All" ? false : cat === SALE ? onSale(p) : cat === USED ? isUsed(p) : p.category === cat);
+const have = new Set(inCat.map(p => p.brand));
+if (brand !== "All" && !have.has(brand)){ brand = "All"; const s = $("brandSel"); if (s) s.value = "All"; }
+let shown = 0;
+sec.querySelectorAll(".btile").forEach(t => { const ok = t.dataset.brand === "All" || have.has(t.dataset.brand); t.hidden = !ok; if (ok && t.dataset.brand !== "All") shown++; });
+sec.hidden = cat === "All" || shown < 2;
+if (typeof markBrand === "function") markBrand();
+// Put the brand row under the category chips, so it reads as "pick a brand inside this category".
+const bar = document.querySelector(".catbar");
+if (bar && sec.previousElementSibling !== bar) bar.after(sec);
+}
