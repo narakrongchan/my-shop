@@ -118,6 +118,7 @@ textarea{resize:vertical;min-height:70px}
         </div>
         <label class="field"><span>Condition (empty = new, or e.g. "Used – like new")</span><input type="text" id="dCond" maxlength="40"></label>
         <label class="field"><span>Description</span><textarea id="dDesc" maxlength="2000"></textarea></label>
+        <label class="field"><span>Qty in stock (empty = don't count; 0 = shows "Sold out")</span><input type="number" id="dQty" min="0" max="99999" step="1" inputmode="numeric"></label>
         <label class="check"><input type="checkbox" id="dStock"> In stock (untick = shows "Sold out")</label>
         <div class="row"><button class="btn" id="dSave" type="button">Save details</button><button class="btn danger" id="dDelete" type="button">Delete product</button></div>
         <div id="dMsg"></div>
@@ -501,15 +502,23 @@ function fillDetails(){
   $("dSku").value = current.sku || ""; $("dPrice").value = current.price ?? "";
   $("dSale").value = current.discountPrice ?? ""; $("dCond").value = current.condition || "";
   $("dDesc").value = current.description || ""; $("dStock").checked = current.inStock !== false;
+  $("dQty").value = typeof current.stock === "number" ? current.stock : ""; syncStock();
   $("dMsg").textContent = "";
 }
+function syncStock(){
+  const q = $("dQty").value.trim();
+  $("dStock").disabled = q !== "";
+  if (q !== "") $("dStock").checked = Number(q) > 0;
+}
+$("dQty").oninput = syncStock;
 $("dSave").onclick = async () => {
   msgFor($("dMsg"), "Saving…"); $("dSave").disabled = true;
   try {
     const j = await api("/product/save", { id: current.id, name: $("dName").value, brand: $("dBrand").value, sku: $("dSku").value,
-      price: $("dPrice").value, discountPrice: $("dSale").value, condition: $("dCond").value, description: $("dDesc").value, inStock: $("dStock").checked });
+      price: $("dPrice").value, discountPrice: $("dSale").value, condition: $("dCond").value, description: $("dDesc").value, inStock: $("dStock").checked, stock: $("dQty").value.trim() });
     const p = j.product;
     Object.assign(current, { name: p.name, brand: p.brand, sku: p.sku || "", price: p.price, discountPrice: p.discountPrice, condition: p.condition || "", description: p.description, inStock: p.inStock });
+    if (typeof p.stock === "number") current.stock = p.stock; else delete current.stock;
     if (p.discountPrice === undefined) delete current.discountPrice;
     $("pName").textContent = current.name;
     $("pMeta").textContent = current.brand + " · " + current.category + (current.subcategory ? " › " + current.subcategory : "");

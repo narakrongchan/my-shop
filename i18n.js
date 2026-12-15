@@ -141,6 +141,9 @@ const RULES = [
   [/^We'll call you on (.+) to confirm your delivery\.$/, m => "យើងនឹងទូរស័ព្ទទៅលេខ " + m[1] + " ដើម្បីបញ្ជាក់ការដឹកជញ្ជូន។"],
   [/^Please transfer the total to the account below and add #(\d+) as the reference\.$/, m => "សូមផ្ទេរចំនួនសរុបទៅគណនីខាងក្រោម ហើយដាក់ #" + m[1] + " ជាលេខយោង។"],
   [/^(\$[\d.,]+) \+ delivery$/, m => m[1] + " + ថ្លៃដឹក"],
+  [/^Only (\d+) left in stock$/, m => "នៅសល់តែ " + m[1] + " ក្នុងស្តុកប៉ុណ្ណោះ"],
+  [/^Only (\d+) left$/, m => "នៅសល់តែ " + m[1] + " ប៉ុណ្ណោះ"],
+  [/^(\d+) in stock$/, m => "មានក្នុងស្តុក " + m[1]],
   [/^All (.+)$/, m => "ទាំងអស់ · " + (tr(m[1]) || m[1])]
 ];
 function km(s){
