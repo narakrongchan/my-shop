@@ -17,7 +17,8 @@ items: lines().map(l => [l.id, l.qty, l.opts]),
 name: name.slice(0, 80), phone: phone.slice(0, 30), email: email.slice(0, 120),
 address: ("[" + deliveryTag() + "] " + (address || (loc ? "Pinned on map (" + loc.label + ")" : ""))).slice(0, 300),
 note: v("fNote").slice(0, 200), pay: pay === "card" ? "cod" : pay,
-...(loc ? { loc: { lat: loc.lat, lng: loc.lng, label: loc.label } } : {})
+...(loc ? { loc: { lat: loc.lat, lng: loc.lng, label: loc.label } } : {}),
+...(window.shopLang === "km" ? { lang: "km" } : {})
 };
 }
 
@@ -39,7 +40,7 @@ showThanks(order, res);
 } catch (e) {
 fail(e.message === "Failed to fetch" ? "No connection. Check your internet and try again." : e.message);
 } finally {
-sending = false; btn.disabled = false; if (btn.textContent === "Sending your order…") btn.textContent = label;
+sending = false; btn.disabled = false; if (btn.disabled === false && /Sending your order|កំពុងផ្ញើ/.test(btn.textContent)) btn.textContent = label;
 }
 };
 
